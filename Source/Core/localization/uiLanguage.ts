@@ -10,8 +10,11 @@ const explicit = new AsyncLocalStorage<{ readonly context?: ExecutionContext; re
 
 /** Get the language of the current Arc operation or explicitly scoped background work. */
 export function uiLanguage(): string {
-    const context: LocalizedContext | undefined = requestContext.getStore();
-    return explicitUiLanguage() ?? context?.[language]?.tag ?? '';
+    return explicitUiLanguage() ?? contextUiLanguage(requestContext.getStore()) ?? '';
+}
+
+export function contextUiLanguage(context: LocalizedContext | undefined): string | undefined {
+    return context?.[language]?.tag;
 }
 
 /** Choose a UI tag for this callback and its async work without mutating the enclosing context. */

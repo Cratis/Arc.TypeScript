@@ -35,6 +35,22 @@ it('should isolate overlapping request languages without leaving an ambient lang
     } finally { await server.dispose(); }
 });
 
+it.each([undefined, 'fr-CA'])('should use the request language for a nested query unless explicitly overridden (%s)', async override => {
+    const server = new ArcServer({ localization, queries: [
+        defineQuery({ name: 'Inner', schema: z.object({}), perform: uiLanguage }),
+        defineQuery({ name: 'Outer', schema: z.object({}), perform: async (_, context): Promise<unknown> => {
+            const invoke = () => server.performQuery('Inner', {}, context);
+            const result = await (override ? withUiLanguage(override, invoke) : invoke());
+            return { outer: uiLanguage(), inner: result.data };
+        } })
+    ] });
+    try {
+        const response = await server.handle(new Request('https://arc.test/api/outer', { headers: { 'Accept-Language': 'fr' } }));
+        expect(response?.status).toBe(200);
+        expect((await response!.json()).data).toEqual({ outer: 'fr', inner: override ?? 'fr' });
+    } finally { await server.dispose(); }
+});
+
 it('should render both recipients using their explicit language outside a request', async () => {
     const wait = rendezvous();
     const builder = FetchArcApplication.createBuilder({ localization }).addCatalog(catalog);

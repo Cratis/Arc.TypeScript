@@ -29,6 +29,16 @@ describe('when documenting generated results with command and query', given(an_o
             Object.keys(validation.items!.properties).should.include.members(['reasonDetail', 'state']);
         }
     });
+    it('should document optional named scalar validation message arguments', () => {
+        const schema = paths['/api/save']!.post!.responses['400']!.content['application/json']!.schema;
+        const { validationResults } = schema.properties as Record<string, {
+            items: { properties: Record<string, unknown>; required?: string[] };
+        }>;
+        validationResults!.items.properties.messageArguments!.should.deep.equal({
+            type: 'object', additionalProperties: { type: ['string', 'number', 'boolean'] }
+        });
+        (validationResults!.items.required ?? []).should.not.include('messageArguments');
+    });
     it('should describe the paged query data and GET options', () => {
         const operation = paths['/api/all']!.get!;
         const schema = operation.responses['200']!.content['application/json']!.schema;

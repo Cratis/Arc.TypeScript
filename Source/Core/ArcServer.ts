@@ -2,7 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { RequestLocalization } from './localization/RequestLocalization.js';
 import { serverCatalogs, serverLocalization } from './localization/serverLocalization.js';
-import { explicitUiLanguage, hasLanguageContext, localizedExecution, uiLanguage } from './localization/uiLanguage.js';
+import { contextUiLanguage, explicitUiLanguage, hasLanguageContext, localizedExecution, uiLanguage } from './localization/uiLanguage.js';
 import type { CommandResult } from './commands/CommandResult.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
 import type { QueryOptions } from './queries/QueryOptions.js';
@@ -237,7 +237,7 @@ export class ArcServer {
 
     private directContext(context: ExecutionContext): ExecutionContext {
         const policy = serverLocalization.get(this)?.policy;
-        const tag = explicitUiLanguage() ?? policy?.fallback;
+        const tag = explicitUiLanguage() ?? contextUiLanguage(context) ?? policy?.fallback;
         return Object.freeze(localizedExecution(context, tag, policy !== undefined));
     }
 
