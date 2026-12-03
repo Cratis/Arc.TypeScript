@@ -7,6 +7,8 @@ import type { CommandDefinition } from './CommandDefinition.js';
 import type { CommandResult } from './CommandResult.js';
 import { authorized } from '../authorization/authorized.js';
 import { commandResult } from './createCommandResult.js';
+import { parseOperationInput, describeInvalidInput } from '../localization/validationDescriptor.js';
+import { hasLocalization } from '../localization/uiLanguage.js';
 import { malformed } from '../http/malformed.js';
 import type { Operation } from '../http/Operation.js';
 import { ClientOperationKind } from '../introspection/ClientOperationKind.js';
@@ -30,7 +32,7 @@ export function commandOperation<S extends z.ZodType, T>(definition: CommandDefi
         const allowed = await authorized(definition.authorization, execution, options.authorizationPolicies ?? {}, definition, input);
         throwIfCanceled(execution, 'Command canceled');
         if (!allowed) return commandResult(execution, { isAuthorized: false });
-        const parsed = definition.schema.safeParse(input);
+        const parsed = parseOperationInput(definition.schema, input, execution);
         if (parsed.success) {
             try {
                 const permitted = definition.authorize ? await definition.authorize(parsed.data, execution) : true;
@@ -55,7 +57,12 @@ export function commandOperation<S extends z.ZodType, T>(definition: CommandDefi
         }
         const authorization = await runCommandFilters(context, options, true);
         if (!authorization.result.isSuccess) return authorization.result;
-        if (!parsed.success) return commandResult(execution, { validationResults: malformed(execution) });
+        if (!parsed.success) {
+            const findings = malformed(execution);
+            const validationResults = hasLocalization(execution)
+                ? [describeInvalidInput(findings[0]!, definition.schema, input, parsed.error.issues, true)] : findings;
+            return commandResult(execution, { validationResults });
+        }
         if (!authorization.blocked) {
             const filtered = await runCommandFilters(context, options, false);
             if (!filtered.result.isSuccess) return filtered.result;

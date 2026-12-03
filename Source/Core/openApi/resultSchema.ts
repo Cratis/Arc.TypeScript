@@ -6,7 +6,8 @@ import { schemaFor } from '../reflection/wireSchema.js';
 
 const validationResult = { type: 'object', properties: {
     severity: { type: 'integer' }, message: { type: 'string' }, members: { type: 'array', items: { type: 'string' } },
-    reason: { type: 'string' }, reasonDetail: { type: 'string' }, state: {}
+    reason: { type: 'string' }, reasonDetail: { type: 'string' }, state: {},
+    messageArguments: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean'] } }
 } };
 const common = {
     correlationId: { type: 'string' }, isAuthorized: { type: 'boolean' },

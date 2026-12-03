@@ -1,5 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { localizedExecution } from '../localization/uiLanguage.js';
+import { serverLocalization } from '../localization/serverLocalization.js';
 import { observe } from '../execution/observability.js';
 import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js';
 import type { ArcServer } from '../ArcServer.js';
@@ -62,9 +64,10 @@ interface RoutedRequest {
     operation?: Operation;
     response: EndpointResponse;
     correlationId: string;
+    language?: string;
 }
 
-async function executeRequest({ server, bindings, request, native, path, operation, response, correlationId }: RoutedRequest): Promise<Response | null> {
+async function executeRequest({ server, bindings, request, native, path, operation, response, correlationId, language }: RoutedRequest): Promise<Response | null> {
     const introspection = !operation;
     if (introspection && request.method !== 'GET') return response.methodNotAllowed('GET');
     const isIdentity = path === '/.cratis/me';
@@ -81,6 +84,7 @@ async function executeRequest({ server, bindings, request, native, path, operati
     if (request.method === 'QUERY' || isIdentity) response.headers.set('cache-control', 'no-store');
     let context: ExecutionContext = { correlationId, principal: undefined, tenantId: undefined, signal: request.signal,
         allowedSeverity: operation?.kind === 'command' ? clientAllowedSeverity(request.headers.get('X-Allowed-Severity')) : Severity.Warning };
+    if (language !== undefined) context = localizedExecution(context, language);
     const logFailure = logError(server, correlationId);
     const serverFailure = (): Response => !operation ? response.send({ error: 'An unexpected error occurred' }, 500) :
         response.send(operation.kind === 'command' ? commandResult(context, { exceptionMessages: ['An unexpected error occurred'] }) :
@@ -148,16 +152,25 @@ function clientAllowedSeverity(value: string | null): Severity {
 export async function handleRequest(server: ArcServer, bindings: RequestBindings, request: Request,
     native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>)): Promise<Response | null> {
     const path = new URL(request.url).pathname;
+    if (!server.endpoints.has(path)) return null;
+    const localization = serverLocalization.get(server);
+    const language = localization?.select(request);
+    const result = await dispatchRequest(server, bindings, request, path, native, language);
+    if (result && localization && language !== undefined) localization.applyHeaders(result.headers, language);
+    return result;
+}
+
+async function dispatchRequest(server: ArcServer, bindings: RequestBindings, request: Request, path: string,
+    native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>), language?: string): Promise<Response | null> {
     if (path === '/.cratis/queries/ws') return new Response(null, { status: 426, headers: { upgrade: 'websocket' } });
     if (path === '/.cratis/queries/sse' || path === '/.cratis/queries/sse/subscribe' || path === '/.cratis/queries/sse/unsubscribe')
         return bindings.hubHttp(request, typeof native === 'function' ? await native() : native);
     const operation = server.routes.get(path);
-    if (!server.endpoints.has(path)) return null;
     const header = server.options.correlationId?.httpHeader ?? 'X-Correlation-ID';
     const correlationId = correlation(request.headers.get(header));
     const response = new EndpointResponse(new Headers({ [header]: correlationId }));
     return observe(WellKnownTelemetryNames.httpHandleSpan, correlationId, { 'http.request.method': request.method,
         'http.route': operation?.route ?? path },
-    () => executeRequest({ server, bindings, request, native, path, operation, response, correlationId }),
+    () => executeRequest({ server, bindings, request, native, path, operation, response, correlationId, language }),
     undefined, result => result !== null && result.status >= 500);
 }

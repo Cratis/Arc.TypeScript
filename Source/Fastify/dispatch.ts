@@ -1,5 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { mergeVary } from '@cratis/arc.core/hosting';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -22,9 +23,10 @@ function incomingRequest(request: FastifyRequest, path: string, expected: string
 }
 
 function sendReply(result: Response, reply: FastifyReply, streams: Set<{ abort(): void }>,
-    controller: AbortController, release: () => void, markStreaming: () => void): Promise<FastifyReply> | FastifyReply {
+    controller: AbortController, release: () => void, markStreaming: () => void, localized: boolean): Promise<FastifyReply> | FastifyReply {
     // Fastify appends Set-Cookie to existing hook cookies itself.
-    result.headers.forEach((value, key) => reply.header(key, value));
+    result.headers.forEach((value, key) => reply.header(key, localized && key === 'vary'
+        ? mergeVary(String(reply.getHeader(key) ?? ''), value) : value));
     if (result.headers.get('content-type')?.startsWith('text/event-stream')) {
         if (!result.body) throw new Error('Observable query stream has no response body');
         markStreaming();
@@ -62,7 +64,7 @@ export function createDispatcher(server: ArcServer, prefix: string,
             return await sendReply(result, reply, streams, controller, () => {
                 request.raw.off('aborted', abort);
                 reply.raw.off('close', onClose);
-            }, () => { streaming = true; });
+            }, () => { streaming = true; }, server.options.localization !== undefined);
         } finally {
             if (!streaming) {
                 request.raw.off('aborted', abort);

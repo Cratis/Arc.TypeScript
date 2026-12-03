@@ -37,3 +37,7 @@ export * from './execution/index.js';
 export * from './dependencyInjection/index.js';
 export * from './http/index.js';
 export * from './introspection/index.js';
+export type { LocalizationOptions, LocalizationProvider } from './localization/LocalizationOptions.js';
+export type { MessageCatalog } from './localization/MessageCatalog.js';
+export { uiLanguage, withUiLanguage } from './localization/uiLanguage.js';
+export type { MessageArguments } from './validation/MessageArguments.js';

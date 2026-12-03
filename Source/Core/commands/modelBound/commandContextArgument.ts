@@ -39,7 +39,7 @@ export async function resolveCommandArguments(tokens: readonly ServiceIdentifier
             throwIfCanceled(command, 'Command canceled');
             const matching = resolvers.filter(resolver => resolver.supports(model.type));
             if (matching.length !== 1) throw new Error(`Expected one read-model resolver for ${model.type.name}, found ${matching.length}`);
-            if (!command.key?.trim()) throw new ReadModelForCommandError(`A command key is required for ${model.type.name}`);
+            if (!command.key?.trim()) throw new ReadModelForCommandError(`A command key is required for ${model.type.name}`, 'Arc.TargetKeyMissing');
             let cached = readModels.get(command);
             if (!cached) { cached = new Map(); readModels.set(command, cached); }
             if (!cached.has(model.type)) {
@@ -50,7 +50,7 @@ export async function resolveCommandArguments(tokens: readonly ServiceIdentifier
             const found = cached.get(model.type);
             if (found === undefined) throw new Error(`Read-model resolver returned no outcome for ${model.type.name}`);
             if (found === null && !model.optional)
-                throw new ReadModelForCommandError(`${model.type.name} was not found for the command key`);
+                throw new ReadModelForCommandError(`${model.type.name} was not found for the command key`, 'Arc.TargetMissing');
             values.push(found);
             continue;
         }

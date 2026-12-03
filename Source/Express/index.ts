@@ -6,7 +6,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { TLSSocket } from 'node:tls';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Request as ExpressRequest, Response as ExpressResponse, NextFunction, RequestHandler } from 'express';
-import { attachNodeWebSockets, serverOf, shutdownArcHost } from '@cratis/arc.core/hosting';
+import { attachNodeWebSockets, mergeVary, serverOf, shutdownArcHost } from '@cratis/arc.core/hosting';
 import type { ArcApplication, ArcServer, NativeRequestContext, ServiceRegistry } from '@cratis/arc.core';
 
 const origin = 'http://arc.invalid';
@@ -40,11 +40,14 @@ export function cratisArc(application: ArcServer | ArcApplication,
                     secure: verified?.secure ?? (request.socket instanceof TLSSocket && request.socket.encrypted === true) };
             });
             if (!result) return next();
+            const localization = server.options.localization;
             response.status(result.status);
             result.headers.forEach((value, key) => {
                 if (key === 'set-cookie') {
                     const existing = response.getHeader('set-cookie');
                     response.setHeader(key, [...(Array.isArray(existing) ? existing : typeof existing === 'string' ? [existing] : []), ...result.headers.getSetCookie()]);
+                } else if (localization && key === 'vary') {
+                    response.setHeader(key, mergeVary(String(response.getHeader(key) ?? ''), value));
                 } else response.setHeader(key, value);
             });
             if (result.headers.get('content-type')?.startsWith('text/event-stream')) {

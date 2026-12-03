@@ -1,5 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { MessageCatalogs } from './localization/MessageCatalog.js';
+import type { MessageCatalog } from './localization/MessageCatalog.js';
+import { serverCatalogs } from './localization/serverLocalization.js';
 import { ServiceLifetime } from './dependencyInjection/ServiceLifetime.js';
 import type { ArcOptions } from './ArcOptions.js';
 import type { ArcBuilderExtensions } from './fetch.js';
@@ -65,7 +68,15 @@ export class ArcApplicationBuilder {
     readonly #builtObservers: ((server: ArcServer) => void)[] = [];
     readonly #policies = new Map<string, AuthorizationPolicyRegistration>();
     readonly #identityProviders: ClassType[] = [];
+    readonly #catalogs = new MessageCatalogs();
     #built = false;
+
+    /** Copy and register application message translations before building the host. */
+    addCatalog(catalog: MessageCatalog): this {
+        if (this.#built) throw new Error('Register message catalogs before building');
+        this.#catalogs.add(catalog);
+        return this;
+    }
     readonly #namespaces = new Map<ClassType, string>();
     protected generatedMetadata?: ReadonlyMap<ClassType, ArtifactMetadata>;
     constructor(private readonly options: ArcOptions = {}, readonly configuration: CratisConfiguration = {}) {}
@@ -252,7 +263,7 @@ export class ArcApplicationBuilder {
             responseHandlers: this.#responseHandlers, valueProviders: this.#valueProviders, keyResolvers: this.#keyResolvers,
             queryRenderers: this.#queryRenderers, readModelInterceptors: this.#readModelInterceptors,
             readModelResolvers: this.#readModelResolvers, commandRunners: this.#commandRunners, commandScopes: this.#commandScopes,
-            builtObservers: this.#builtObservers, policies: this.#policies, identityProviders: this.#identityProviders,
+            builtObservers: [server => { serverCatalogs.set(server, this.#catalogs); }, ...this.#builtObservers], policies: this.#policies, identityProviders: this.#identityProviders,
             generatedMetadata: this.generatedMetadata });
     }
 }

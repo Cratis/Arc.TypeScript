@@ -29,3 +29,5 @@ export { flattenCommandResponse } from './commands/processCommandResponse.js';
 /** Preserve the original integration failure for host-side diagnostics and cleanup. */
 export { recordFailure } from './execution/failureTracking.js';
 export { ObservableHandshakeTimeoutError, withObservableHandshakeTimeout } from './queries/observable/withObservableHandshakeTimeout.js';
+export { localizeUpgrade, mergeUpgradeHeaders } from './localization/upgradeLocalization.js';
+export { mergeVary } from './localization/RequestLocalization.js';

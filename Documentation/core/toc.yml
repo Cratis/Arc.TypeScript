@@ -10,3 +10,5 @@
   href: authentication.md
 - name: Authorization policies and schemes
   href: authorization.md
+- name: Backend localization
+  href: localization.md

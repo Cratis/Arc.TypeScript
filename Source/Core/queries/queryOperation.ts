@@ -7,6 +7,8 @@ import type { QueryResult } from './QueryResult.js';
 import type { ValidationResult } from '../validation/ValidationResult.js';
 import { authorized } from '../authorization/authorized.js';
 import { queryResult } from './createQueryResult.js';
+import { parseOperationInput, describeInvalidInput } from '../localization/validationDescriptor.js';
+import { hasLocalization } from '../localization/uiLanguage.js';
 import { malformed } from '../http/malformed.js';
 import { renderQuery } from './renderQuery.js';
 import { observe } from '../execution/observability.js';
@@ -44,7 +46,7 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                 const allowed = await authorized(definition.authorization, context, serverOptions.authorizationPolicies ?? {}, definition, input);
                 throwIfCanceled(context, 'Query canceled');
                 if (!allowed) return queryResult(context, { isAuthorized: false });
-                const parsed = definition.schema.safeParse(input);
+                const parsed = parseOperationInput(definition.schema, input, context);
                 const permitted = parsed.success && definition.authorize ? await definition.authorize(parsed.data, context) : true;
                 throwIfCanceled(context, 'Query canceled');
                 if (!permitted) return queryResult(context, { isAuthorized: false });
@@ -52,7 +54,12 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                     { ...context, query: parsed.success ? parsed.data : input, options }, operationName);
                 const admission = await runQueryFilters(filterContext, serverOptions, true);
                 if (!admission.isSuccess) return admission;
-                if (!parsed.success) return queryResult(context, { validationResults: malformed(context) });
+                if (!parsed.success) {
+                    const findings = malformed(context);
+                    const validationResults = hasLocalization(context)
+                        ? [describeInvalidInput(findings[0]!, definition.schema, input, parsed.error.issues, false)] : findings;
+                    return queryResult(context, { validationResults });
+                }
                 const value = parsed.data;
                 const filtered = await runQueryFilters(filterContext, serverOptions, false);
                 if (!filtered.isSuccess) return filtered;

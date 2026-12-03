@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket';
 import fastifyPlugin from 'fastify-plugin';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ObservableHandshakeTimeoutError, prepareObservableUpgrade, serveUpgradedSocket,
-    withObservableHandshakeTimeout, observableLimits } from '@cratis/arc.core/hosting';
+    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders, mergeVary } from '@cratis/arc.core/hosting';
 import type { NodeWebSocketLike } from '@cratis/arc.core/hosting';
 import type { ArcServer, NativeRequestContext } from '@cratis/arc.core';
 
@@ -20,6 +20,7 @@ const mounts = new WeakMap<FastifyInstance, FastifyWebSocketBridge>();
 /** Let Fastify hooks authenticate the request before the plugin upgrades a route. */
 class FastifyWebSocketBridge {
     readonly #prepared = new WeakMap<FastifyRequest, PreparedUpgrade>();
+    readonly #upgradeHeaders = new WeakMap<FastifyRequest['raw'], Headers>();
     readonly #sockets = new Set<{ close(): void; completion: Promise<void> }>();
     constructor(readonly server: ArcServer,
         readonly native?: (request: FastifyRequest) => NativeRequestContext | Promise<NativeRequestContext>,
@@ -35,6 +36,10 @@ class FastifyWebSocketBridge {
             await reply.code(400).send();
             return;
         }
+        let localized: Headers | undefined;
+        const sendHeaders = (): void => localized?.forEach((value, key) => {
+            reply.header(key, key === 'vary' ? mergeVary(String(reply.getHeader(key) ?? ''), value) : value);
+        });
         try {
             const prepared = await withObservableHandshakeTimeout(async () => {
                 const supplied = await this.native?.(request);
@@ -43,20 +48,29 @@ class FastifyWebSocketBridge {
                     remoteAddress: supplied?.remoteAddress ?? request.raw.socket.remoteAddress };
                 const incoming = new Request(new URL(`${path}${url.search}`, 'http://arc.invalid'),
                     { headers: new Headers(request.headers as Record<string, string>) });
+                localized = localizeUpgrade(this.server, incoming);
                 const outcome = await prepareObservableUpgrade(this.server, incoming, verified);
                 return { verified, incoming, outcome };
             }, observableLimits(this.server).handshakeTimeoutMs);
             if (prepared.outcome.status !== 101 || !prepared.outcome.resolved) {
+                sendHeaders();
                 await reply.code(prepared.outcome.status).send();
                 return;
             }
+            if (localized) this.#upgradeHeaders.set(request.raw, localized);
             this.#prepared.set(request, { request: prepared.incoming, native: prepared.verified,
                 resolved: prepared.outcome.resolved });
         } catch (error) {
             if (!(error instanceof ObservableHandshakeTimeoutError))
                 await this.server.options.logger?.(error, String(request.id));
+            sendHeaders();
             await reply.code(error instanceof ObservableHandshakeTimeoutError ? 408 : 500).send();
         }
+    }
+
+    writeUpgradeHeaders(lines: string[], request: FastifyRequest['raw']): void {
+        const localized = this.#upgradeHeaders.get(request);
+        if (localized) mergeUpgradeHeaders(lines, localized);
     }
 
     handle(socket: NodeWebSocketLike, request: FastifyRequest): void {
@@ -104,6 +118,11 @@ export function registerFastifyWebSockets(app: FastifyInstance, server: ArcServe
         if (!instance.hasRequestDecorator('ws'))
             await instance.register(websocket, { options: { maxPayload: observableLimits(server).inboundFrameBytes } });
     }));
+    if (server.options.localization) app.after(() => {
+        const headers = mount.writeUpgradeHeaders.bind(mount);
+        app.websocketServer.on('headers', headers);
+        app.addHook('onClose', async () => { app.websocketServer.off('headers', headers); });
+    });
     // Fastify waits for the HTTP listener to close before onClose. Upgraded sockets
     // keep that listener alive, so drain them in preClose instead.
     app.addHook('preClose', async () => {
