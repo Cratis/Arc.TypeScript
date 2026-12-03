@@ -12,6 +12,8 @@ import { body } from './body.js';
 import { getQuery, QueryValidationError, structuredQuery } from './queryBinding.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
+import { isLanguageHandshake } from '../localization/requestLanguage.js';
+import { hasLocalization } from '../localization/uiLanguage.js';
 import { malformed } from './malformed.js';
 import { status } from './status.js';
 import { exposeExceptionDetails } from '../execution/exposeExceptionDetails.js';
@@ -26,14 +28,18 @@ interface OperationInput {
     snapshotRequest: { wait: boolean; timeoutMs: number };
 }
 
-async function readInput(server: ArcServer, request: Request, operation: Operation): Promise<OperationInput> {
+async function readInput(server: ArcServer, request: Request, operation: Operation, localized: boolean): Promise<OperationInput> {
     let input: unknown; let options: QueryOptions | undefined;
     let snapshotRequest = { wait: false, timeoutMs: 30_000 };
     if (request.method === 'GET' && isObservableOperation(operation)) snapshotRequest = snapshotOptions(new URL(request.url));
     if (operation.kind === 'command') input = await body(request, server.options.hosting?.maxBodyBytes ?? 1024 * 1024);
-    else if (request.method === 'GET') ({ input, options } = getQuery(new URL(request.url), operation.schema, isObservableOperation(operation)));
+    else if (request.method === 'GET') {
+        const url = new URL(request.url);
+        const stream = localized && isLanguageHandshake(request.method, url.pathname, request.headers.get('Accept') ?? '', false);
+        ({ input, options } = getQuery(url, operation.schema, isObservableOperation(operation), localized, stream));
+    }
     else ({ input, options } = structuredQuery(
-        await body(request, server.options.hosting?.maxBodyBytes ?? 1024 * 1024, true), operation.schema));
+        await body(request, server.options.hosting?.maxBodyBytes ?? 1024 * 1024, true), operation.schema, localized));
     return { input, options, snapshotRequest };
 }
 
@@ -70,7 +76,7 @@ export async function handleOperation(server: ArcServer, bindings: RequestBindin
     serverFailure: () => Response): Promise<Response> {
     let bound: OperationInput;
     try {
-        bound = await readInput(server, request, operation);
+        bound = await readInput(server, request, operation, hasLocalization(context));
     } catch (error) {
         if (!(error instanceof BadRequest)) throw error;
         if (error instanceof QueryValidationError) return response.send(queryResult(context, { validationResults: error.results }), 400);
@@ -79,8 +85,8 @@ export async function handleOperation(server: ArcServer, bindings: RequestBindin
             return response.send(queryResult(context, { exceptionMessages: [details ? String(error) : 'An unexpected error occurred'],
                 exceptionStackTrace: details ? error.stack ?? '' : '' }), 400);
         }
-        const failure = operation.kind === 'command' ? commandResult(context, { validationResults: malformed(context) }) :
-            queryResult(context, { validationResults: malformed(context) });
+        const failure = operation.kind === 'command' ? commandResult(context, { validationResults: malformed(context, 'Arc.CommandBody') }) :
+            queryResult(context, { validationResults: malformed(context, 'Arc.ArgumentType') });
         return response.send(failure, 400);
     }
     if (isObservableOperation(operation)) return handleObservable(server, bindings, operation, request, context, response, bound);

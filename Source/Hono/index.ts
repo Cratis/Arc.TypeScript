@@ -7,7 +7,7 @@ import { createHonoWebSockets } from './WebSocketMount.js';
 export { createHonoWebSockets } from './WebSocketMount.js';
 export { serveCratisArc } from './serveCratisArc.js';
 import type { ArcApplication, ArcServer, NativeRequestContext } from '@cratis/arc.core';
-import { serverOf } from '@cratis/arc.core/hosting';
+import { mergeVary, serverOf } from '@cratis/arc.core/hosting';
 
 /** Create Arc middleware; for caller-owned Node listeners inject WebSockets separately. */
 export function cratisArc<E extends Env>(application: ArcServer | ArcApplication,
@@ -46,6 +46,11 @@ export function cratisArc<E extends Env>(application: ArcServer | ArcApplication
         if (!result) return next();
         const existing = context.res.headers.getSetCookie();
         const headers = new Headers(result.headers);
+        const vary = headers.get('Vary');
+        if (server.options.localization && vary) {
+            headers.set('Vary', mergeVary(context.res.headers.get('Vary'), vary));
+            context.res.headers.delete('Vary');
+        }
         for (const cookie of existing) headers.append('set-cookie', cookie);
         context.res.headers.delete('set-cookie');
         context.res.headers.delete('cache-control');

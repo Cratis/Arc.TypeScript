@@ -4,6 +4,7 @@ import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { QueryResult } from '../QueryResult.js';
 import { hasFailure, originalFailure } from '../../execution/failureTracking.js';
 import { queryResult } from '../createQueryResult.js';
+import { hasLanguageContext } from '../../localization/uiLanguage.js';
 import { requestContext } from '../../execution/RequestContextStore.js';
 import { createOwnedServiceScope, onServiceScopeClosed, withServices } from '../../dependencyInjection/ServiceScope.js';
 import type { ObservableSource } from './ObservableSource.js';
@@ -77,20 +78,25 @@ export class ObservableQuerySession {
         let present = false;
         let value: unknown;
         if (source.current) {
-            const snapshot = await source.current();
+            const snapshot = await this.runSource(() => source.current!());
             present = snapshot.hasValue;
             if (snapshot.hasValue) value = snapshot.value;
         } else if ('getValue' in source && typeof source.getValue === 'function') {
             present = true;
-            value = source.getValue();
+            const getValue = source.getValue;
+            value = this.runSource(() => getValue.call(source));
         } else if ('value' in source) {
             present = true;
-            value = source.value;
+            value = this.runSource(() => source.value);
         }
         if (!present) return undefined;
         const result = await this.render(value);
         await this.reportResult(result);
         return this.guarded(result);
+    }
+
+    private runSource<T>(callback: () => T): T {
+        return hasLanguageContext(this.#context) ? requestContext.run(this.#context, callback) : callback();
     }
 
     private render(value: unknown): Promise<QueryResult> {
@@ -202,7 +208,7 @@ export class ObservableQuerySession {
                 release => {
                     this.#producer = release;
                     if (this.#transaction && this.#context.signal.aborted) void this.releaseProducer().catch(() => {});
-                })) {
+                }, callback => this.runSource(callback))) {
                 if (this.#transaction && this.#context.signal.aborted) return;
                 const result = await this.render(value);
                 await this.reportResult(result);

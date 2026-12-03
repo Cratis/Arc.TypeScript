@@ -6,7 +6,7 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import type { NodeWebSocket } from '@hono/node-ws';
 import type { Context, Env, Hono, Next } from 'hono';
 import { ObservableHandshakeTimeoutError, prepareObservableUpgrade, serveUpgradedSocket,
-    withObservableHandshakeTimeout, observableLimits } from '@cratis/arc.core/hosting';
+    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders } from '@cratis/arc.core/hosting';
 import type { ArcServer, NativeRequestContext } from '@cratis/arc.core';
 
 type SocketBridge = { close(): void; completion: Promise<void> };
@@ -43,13 +43,16 @@ async function prepareHandshake<E extends Env>(context: Context<E>, server: ArcS
 }
 
 async function handleUpgrade<E extends Env>(context: Context<E>, next: Next, server: ArcServer, path: string, helper: UpgradeHelper,
-    sockets: Set<SocketBridge>,
+    sockets: Set<SocketBridge>, upgradeHeaders: WeakMap<IncomingMessage, Headers>,
     native?: (context: Context<E>) => NativeRequestContext | Promise<NativeRequestContext>): Promise<Response | void> {
     if (context.req.header('upgrade')?.toLowerCase() !== 'websocket') return next();
     const handshake = await prepareHandshake(context, server, path, native);
     if ('status' in handshake) return new Response(null, { status: handshake.status });
+    const localized = localizeUpgrade(server, handshake.request);
     if (handshake.prepared.status !== 101 || !handshake.prepared.resolved)
-        return new Response(null, { status: handshake.prepared.status });
+        return new Response(null, { status: handshake.prepared.status, headers: localized });
+    const incoming = (context.env as { incoming?: IncomingMessage } | undefined)?.incoming;
+    if (localized && incoming) upgradeHeaders.set(incoming, localized);
     const resolved = handshake.prepared.resolved;
     return helper.upgradeWebSocket(() => ({
         onOpen: (_event, connection) => {
@@ -73,11 +76,17 @@ export function createHonoWebSockets<E extends Env>(app: Hono<E>, server: ArcSer
     const helper = existingWebSockets ?? createNodeWebSocket({ app: app as unknown as Hono });
     if (!existingWebSockets) helper.wss.options.maxPayload = observableLimits(server).inboundFrameBytes;
     const sockets = new Set<SocketBridge>();
+    const upgradeHeaders = new WeakMap<IncomingMessage, Headers>();
+    const headers = (lines: string[], request: IncomingMessage): void => {
+        const localized = upgradeHeaders.get(request);
+        if (localized) mergeUpgradeHeaders(lines, localized);
+    };
+    if (server.options.localization) helper.wss.on('headers', headers);
     const listeners = new Map<HttpServer, readonly ((...arguments_: unknown[]) => void)[]>();
     const routes = [...server.routes].filter(([, operation]) => 'observable' in operation && operation.observable === true)
         .map(([path]) => path);
     routes.push('/.cratis/queries/ws');
-    for (const path of routes) app.get(path, (context, next) => handleUpgrade(context, next, server, path, helper, sockets, native));
+    for (const path of routes) app.get(path, (context, next) => handleUpgrade(context, next, server, path, helper, sockets, upgradeHeaders, native));
     return {
         injectWebSocket(host) {
             if (listeners.has(host)) throw new Error('Hono observable WebSockets are already injected');
@@ -93,6 +102,7 @@ export function createHonoWebSockets<E extends Env>(app: Hono<E>, server: ArcSer
                 .map(listener => listener as (...arguments_: unknown[]) => void));
         },
         async dispose() {
+            if (server.options.localization) helper.wss.off('headers', headers);
             for (const [host, owned] of listeners) {
                 for (const listener of owned) host.off('upgrade', listener);
             }

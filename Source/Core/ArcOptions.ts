@@ -32,9 +32,12 @@ import type { ReadModelInterceptor } from './queries/ReadModelInterceptor.js';
 import type { ObservableQueryDefinition } from './queries/observable/ObservableQueryDefinition.js';
 import type { DevelopmentTenant } from './tenancy/DevelopmentTenant.js';
 import type { TenancyOptions } from './tenancy/TenancyOptions.js';
+import type { LocalizationOptions } from './localization/LocalizationOptions.js';
 
 /** Options shared by the low-level Arc server and model-bound application builder. */
 export interface ArcOptions {
+    /** Opt in to request UI-language negotiation and framework validation descriptors. */
+    localization?: LocalizationOptions;
     /** Correlation ID ingress and response header. */
     correlationId?: CorrelationIdOptions;
     /** Ordered tenant sources and trusted request resolver. */

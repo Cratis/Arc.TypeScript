@@ -18,6 +18,8 @@ export class FetchArcApplication {
     /** Dispatch a Fetch request while preserving fall-through for other routes. */
     readonly handle = (request: Request, native?: NativeRequestContext): Promise<Response | null> =>
         this.server.handle(request, native);
+    /** Look up a catalog entry for the current or explicitly supplied UI tag. */
+    message(id: string, tag?: string): string | undefined { return this.server.message(id, tag); }
     /** Dispose application-owned services and active observable sessions. */
     async dispose(): Promise<void> { await this.server.dispose(); }
 }

@@ -1,5 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { describeValidation } from '../localization/validationDescriptor.js';
+import { uiLanguageHint } from '../localization/requestLanguage.js';
 import { SortDirection } from '../queries/SortDirection.js';
 import { z } from 'zod';
 import type { PageRequest } from '../queries/PageRequest.js';
@@ -25,18 +27,19 @@ function bodyInteger(value: unknown, fallback: number): number {
         throw new UnreadableQueryBody();
     return value;
 }
-function pagingRule(message: string, member: string): never {
-    throw new QueryValidationError([{ severity: 3, message, members: [member], reason: 'rule' }]);
+function pagingFinding(message: string, member: string, localized: boolean): ValidationResult {
+    return describeValidation({ severity: 3, message, members: [member], reason: 'rule' }, localized,
+        member === 'Page' ? 'Arc.PageMin' : 'Arc.PageSizeMin', { min: 0 });
 }
-function sort(field: unknown, direction: unknown, member: string): SortRequest | undefined {
+function sort(field: unknown, direction: unknown, member: string, localized: boolean): SortRequest | undefined {
     if (field != null && typeof field !== 'string' || direction != null && typeof direction !== 'string')
         throw new UnreadableQueryBody();
     if (field == null || field === '') return undefined;
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(field)) throw new BadRequest();
     const normalized = typeof direction === 'string' ? direction.toLowerCase() : direction == null ? SortDirection.Ascending : '';
     if (![SortDirection.Ascending, 'ascending', SortDirection.Descending, 'descending'].includes(normalized)) {
-        throw new QueryValidationError([{ severity: 3, message: 'The sort direction is not a recognized value.',
-            members: [member], reason: 'malformedRequest' }]);
+        throw new QueryValidationError([describeValidation({ severity: 3, message: 'The sort direction is not a recognized value.',
+            members: [member], reason: 'malformedRequest' }, localized, 'Arc.SortDirection')]);
     }
     return { field, direction: normalized.startsWith(SortDirection.Descending) ? SortDirection.Descending : SortDirection.Ascending };
 }
@@ -61,7 +64,7 @@ function coerce(value: string, schema: z.ZodType): unknown {
     }
     return value;
 }
-function bind(schema: z.ZodType, values: Record<string, unknown>, get: boolean): Record<string, unknown> {
+function bind(schema: z.ZodType, values: Record<string, unknown>, get: boolean, localized: boolean): Record<string, unknown> {
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     const result: Record<string, unknown> = Object.create(null);
     const seen = new Set<string>();
@@ -71,18 +74,25 @@ function bind(schema: z.ZodType, values: Record<string, unknown>, get: boolean):
         seen.add(target);
         const declared: z.ZodType = shape[target];
         if (get && value === '' && declared instanceof z.ZodOptional && !unwrap(declared).safeParse('').success) continue;
-        if (get && Array.isArray(value) && unwrap(declared) instanceof z.ZodArray) {
-            const array = unwrap(declared) as z.ZodArray<z.ZodType>;
-            result[target] = value.map(entry => coerce(entry as string, array.element as z.ZodType));
-        } else if (get && typeof value === 'string') result[target] = coerce(value, declared);
-        else result[target] = value;
+        try {
+            if (get && Array.isArray(value) && unwrap(declared) instanceof z.ZodArray) {
+                const array = unwrap(declared) as z.ZodArray<z.ZodType>;
+                result[target] = value.map(entry => coerce(entry as string, array.element as z.ZodType));
+            } else if (get && typeof value === 'string') result[target] = coerce(value, declared);
+            else result[target] = value;
+        } catch (error) {
+            if (!localized || !(error instanceof BadRequest)) throw error;
+            throw new QueryValidationError([describeValidation({ severity: 3, message: 'Malformed request',
+                members: [], reason: 'malformedRequest' }, true, 'Arc.ArgumentType', { field: target })]);
+        }
     }
     return result;
 }
-export function getQuery(url: URL, schema: z.ZodType, observable = false): { input: unknown; options: QueryOptions } {
+export function getQuery(url: URL, schema: z.ZodType, observable = false, localized = false, stream = false): { input: unknown; options: QueryOptions } {
     const args: Record<string, unknown> = Object.create(null);
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     for (const [key, value] of url.searchParams) {
+        if (stream && key.toLowerCase() === uiLanguageHint.toLowerCase()) continue;
         const existing = Object.keys(args).find(item => item.toLowerCase() === key.toLowerCase());
         if (existing) {
             const declared = Object.keys(shape).find(name => name.toLowerCase() === key.toLowerCase());
@@ -108,25 +118,23 @@ export function getQuery(url: URL, schema: z.ZodType, observable = false): { inp
         page: getInteger(page) ?? 0, pageSize: parsedSize
     };
     const errors: ValidationResult[] = [];
-    if (paging && paging.page < 0) errors.push({ severity: 3, message: 'Page number must be greater than or equal to 0',
-        members: ['Page'], reason: 'rule' });
-    if (paging && paging.pageSize <= 0) errors.push({ severity: 3,
-        message: 'Page size must be greater than 0', members: ['Size'], reason: 'rule' });
+    if (paging && paging.page < 0) errors.push(pagingFinding('Page number must be greater than or equal to 0', 'Page', localized));
+    if (paging && paging.pageSize <= 0) errors.push(pagingFinding('Page size must be greater than 0', 'Size', localized));
     if (errors.length) throw new QueryValidationError(errors);
     if (direction !== undefined && field === undefined) throw new BadRequest();
-    return { input: bind(schema, args, true), options: {
-        paging: paging?.pageSize ? paging : undefined, sorting: sort(field, direction, 'sortDirection')
+    return { input: bind(schema, args, true, localized), options: {
+        paging: paging?.pageSize ? paging : undefined, sorting: sort(field, direction, 'sortDirection', localized)
     } };
 }
-export function structuredQuery(value: unknown, schema: z.ZodType): { input: unknown; options: QueryOptions } {
+export function structuredQuery(value: unknown, schema: z.ZodType, localized = false): { input: unknown; options: QueryOptions } {
     const envelope = value == null ? {} : asObject(value);
     const pagingObject = envelope.paging == null ? undefined : asObject(envelope.paging);
     const sortingObject = envelope.sorting == null ? undefined : asObject(envelope.sorting);
     const size = bodyInteger(pagingObject?.pageSize, 0);
     const page = bodyInteger(pagingObject?.page, 0);
     const paging = size > 0 ? { page, pageSize: size } : undefined;
-    if (paging && paging.page < 0) pagingRule('Page number must be greater than or equal to 0', 'Page');
-    return { input: bind(schema, envelope.arguments == null ? {} : asObject(envelope.arguments), false), options: {
-        paging, sorting: sort(sortingObject?.field, sortingObject?.direction, 'sorting.direction')
+    if (paging && paging.page < 0) throw new QueryValidationError([pagingFinding('Page number must be greater than or equal to 0', 'Page', localized)]);
+    return { input: bind(schema, envelope.arguments == null ? {} : asObject(envelope.arguments), false, localized), options: {
+        paging, sorting: sort(sortingObject?.field, sortingObject?.direction, 'sorting.direction', localized)
     } };
 }

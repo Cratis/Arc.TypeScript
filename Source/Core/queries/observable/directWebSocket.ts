@@ -2,7 +2,8 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { ArcServer } from '../../ArcServer.js';
 import { BadRequest } from '../../http/BadRequest.js';
-import { getQuery } from '../../http/queryBinding.js';
+import { hasLocalization } from '../../localization/uiLanguage.js';
+import { getQuery, QueryValidationError } from '../../http/queryBinding.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import { malformed } from '../../http/malformed.js';
@@ -24,7 +25,7 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
     try {
         const operation = server.routes.get(new URL(request.url).pathname);
         if (!operation || !isObservableOperation(operation)) throw new BadRequest();
-        const identity = resolved ?? await resolveConnectionContext(server, request, native);
+        const identity = resolved ?? await resolveConnectionContext(server, request, native, true);
         context = Object.freeze({ ...identity.context,
             signal: AbortSignal.any([identity.context.signal, transport.signal]) });
         if (identity.authenticationFailed) {
@@ -33,10 +34,10 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
         }
         let input: unknown;
         let options;
-        try { ({ input, options } = getQuery(new URL(request.url), operation.schema, true)); }
+        try { ({ input, options } = getQuery(new URL(request.url), operation.schema, true, hasLocalization(context), hasLocalization(context))); }
         catch (error) {
             if (!(error instanceof BadRequest)) throw error;
-            await transport.send({ type: 'Data', data: queryResult(context, { validationResults: malformed(context) }) });
+            await transport.send({ type: 'Data', data: queryResult(context, { validationResults: hasLocalization(context) && error instanceof QueryValidationError ? error.results : malformed(context, 'Arc.ArgumentType') }) });
             return;
         }
         const name = operation.fullyQualifiedName;

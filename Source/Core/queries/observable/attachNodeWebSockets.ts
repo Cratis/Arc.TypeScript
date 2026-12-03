@@ -8,6 +8,7 @@ import type { ArcServer } from '../../ArcServer.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import { correlation } from '../../execution/correlation.js';
 import { stripPathBase } from '../../http/requestPath.js';
+import { localizeUpgrade, mergeUpgradeHeaders } from '../../localization/upgradeLocalization.js';
 import { directWebSocket } from './directWebSocket.js';
 import { prepareObservableUpgrade } from './prepareObservableUpgrade.js';
 import { WebSocketTransport } from './WebSocketTransport.js';
@@ -33,6 +34,11 @@ export function attachNodeWebSockets(host: HttpServer, arc: ArcServer,
     if (owned.has(host)) throw new Error('Arc WebSocket bridge is already mounted on this server');
     const webSockets = new WebSocketServer({ noServer: true, maxPayload: arc.observableLimits.inboundFrameBytes,
         perMessageDeflate: false });
+    const headersByRequest = new WeakMap<IncomingMessage, Headers>();
+    if (arc.options.localization) webSockets.on('headers', (lines, request) => {
+        const headers = headersByRequest.get(request);
+        if (headers) mergeUpgradeHeaders(lines, headers);
+    });
     const connections = new Set<{ transport: WebSocketTransport; work: Promise<void> }>();
     const onUpgrade = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
         const raw = request.url ?? '';
@@ -44,9 +50,10 @@ export function attachNodeWebSockets(host: HttpServer, arc: ArcServer,
         const reject = (code: number): void => {
             if (socket.destroyed) return;
             socket.setTimeout(0);
+            const localized = [...headersByRequest.get(request) ?? []].map(([key, value]) => `${key}: ${value}\r\n`).join('');
             const retry = code === 503 ? 'Retry-After: 1\r\n' : '';
             socket.end(`HTTP/1.1 ${code} ${reasons[code]}\r\nConnection: close\r\nContent-Length: 0\r\n` +
-                `${arc.options.correlationId?.httpHeader ?? 'X-Correlation-ID'}: ${correlationId}\r\n${retry}\r\n`, () => socket.destroy());
+                `${arc.options.correlationId?.httpHeader ?? 'X-Correlation-ID'}: ${correlationId}\r\n${retry}${localized}\r\n`, () => socket.destroy());
         };
         if (!path || !arc.endpoints.has(path)) {
             let ownedAlias: boolean;
@@ -67,13 +74,15 @@ export function attachNodeWebSockets(host: HttpServer, arc: ArcServer,
             catch { reject(400); return; }
             if (url.origin !== 'http://arc.invalid' || url.pathname !== rawPath) { reject(400); return; }
             const routed = new URL(`${path}${url.search}`, 'http://arc.invalid');
+            const handshake = new Request(routed, { headers: new Headers(request.headers as Record<string, string>) });
+            const localized = localizeUpgrade(arc, handshake);
+            if (localized) headersByRequest.set(request, localized);
             socket.setTimeout(arc.observableLimits.handshakeTimeoutMs, () => reject(408));
             const provided = await native?.(request);
             if (socket.destroyed || closing || transportClosing) { if (closing || transportClosing) reject(503); return; }
             const trusted: NativeRequestContext = { ...provided,
                 secure: provided?.secure ?? (request.socket instanceof TLSSocket && request.socket.encrypted === true),
                 remoteAddress: provided?.remoteAddress ?? request.socket.remoteAddress };
-            const handshake = new Request(routed, { headers: new Headers(request.headers as Record<string, string>) });
             const prepared = await prepareObservableUpgrade(arc, handshake, trusted);
             if (prepared.status !== 101 || !prepared.resolved) { reject(prepared.status); return; }
             if (socket.destroyed || closing || transportClosing) { if (closing || transportClosing) reject(503); return; }

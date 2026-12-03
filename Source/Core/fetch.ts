@@ -39,3 +39,7 @@ export { routeFor, includeRouteName } from './http/createRouteTable.js';
 export type { NativeRequestContext } from './http/NativeRequestContext.js';
 export type { Operation } from './http/Operation.js';
 export * from './introspection/index.js';
+export type { LocalizationOptions, LocalizationProvider } from './localization/LocalizationOptions.js';
+export type { MessageCatalog } from './localization/MessageCatalog.js';
+export { uiLanguage, withUiLanguage } from './localization/uiLanguage.js';
+export type { MessageArguments } from './validation/MessageArguments.js';

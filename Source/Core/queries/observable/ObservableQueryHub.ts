@@ -62,7 +62,7 @@ export class ObservableQueryHub {
         let correlationId = resolved?.context.correlationId ??
             correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID'));
         try {
-            const identity = resolved ?? await resolveConnectionContext(this.server, request, native);
+            const identity = resolved ?? await resolveConnectionContext(this.server, request, native, true);
             correlationId = identity.context.correlationId;
             if (identity.authenticationFailed || !this.canAdmit(identity.context)) {
                 output.close(identity.authenticationFailed ? 1008 : 1013,

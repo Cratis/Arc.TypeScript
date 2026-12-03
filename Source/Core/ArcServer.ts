@@ -1,5 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { RequestLocalization } from './localization/RequestLocalization.js';
+import { serverCatalogs, serverLocalization } from './localization/serverLocalization.js';
+import { explicitUiLanguage, hasLanguageContext, localizedExecution, uiLanguage } from './localization/uiLanguage.js';
 import type { CommandResult } from './commands/CommandResult.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
 import type { QueryOptions } from './queries/QueryOptions.js';
@@ -87,6 +90,7 @@ export class ArcServer {
         this.#generatedMetadata = generatedMetadata;
         const validated = validateOptions(options);
         this.options = validated.options;
+        if (options.localization) serverLocalization.set(this, new RequestLocalization(options.localization));
         this.#identitySchema = validated.identitySchema;
         this.observableLimits = validated.observableLimits;
         this.discoveryAccess = resolveDiscoveryAccess(this.options);
@@ -212,7 +216,9 @@ export class ArcServer {
 
     /** Open one query pipeline and service scope until its subscription ends. Caller must close it. */
     openObservableQuery(name: string, input: unknown, context: ExecutionContext, options?: QueryOptions): Promise<ObservableQuerySession> {
-        return this.#sessions.openSession(name, input, context, options, 'subscription');
+        const needsLanguage = !hasLanguageContext(context) && (serverLocalization.has(this) || explicitUiLanguage() !== undefined);
+        const sessionContext = needsLanguage ? this.directContext(context) : context;
+        return this.#sessions.openSession(name, input, sessionContext, options, 'subscription');
     }
 
     /** @internal Admission check for hosting adapters. */
@@ -222,6 +228,17 @@ export class ArcServer {
     handleObservableHubSocket(request: Request, transport: ObservableSocket, native?: NativeRequestContext,
         resolved?: ResolvedConnectionContext): Promise<void> {
         return this.#hub.webSocket(request, transport, native, resolved);
+    }
+
+    /** Look up a catalog entry for the current or explicitly supplied UI tag. */
+    message(id: string, tag = uiLanguage()): string | undefined {
+        return serverCatalogs.get(this)?.message(id, tag, serverLocalization.get(this)?.policy);
+    }
+
+    private directContext(context: ExecutionContext): ExecutionContext {
+        const policy = serverLocalization.get(this)?.policy;
+        const tag = explicitUiLanguage() ?? policy?.fallback;
+        return Object.freeze(localizedExecution(context, tag, policy !== undefined));
     }
 
     private operationFor(command: object): Operation {
@@ -244,19 +261,19 @@ export class ArcServer {
     async executeCommand(name: string, input: unknown, context: ExecutionContext): Promise<CommandResult> {
         const operation = this.#commandsByName.get(name);
         if (!operation) throw new Error(`Unknown command: ${name}`);
-        return this.runScoped(operation, input, Object.freeze({ ...context })) as Promise<CommandResult>;
+        return this.runScoped(operation, input, this.directContext(context)) as Promise<CommandResult>;
     }
     /** Validate a registered command by its fully qualified name, without running its handler. */
     async validateCommand(name: string, input: unknown, context: ExecutionContext): Promise<CommandResult> {
         const operation = this.#commandsByName.get(name);
         if (!operation) throw new Error(`Unknown command: ${name}`);
-        return this.runScoped(operation, input, Object.freeze({ ...context }), undefined, OperationMode.Validate) as Promise<CommandResult>;
+        return this.runScoped(operation, input, this.directContext(context), undefined, OperationMode.Validate) as Promise<CommandResult>;
     }
     /** Perform a registered query by its fully qualified name. */
     async performQuery(name: string, input: unknown, context: ExecutionContext, options?: QueryOptions): Promise<QueryResult> {
         const operation = this.#queriesByName.get(name);
         if (!operation) throw new Error(`Unknown query: ${name}`);
-        const execution = Object.freeze({ ...context, allowedSeverity: Severity.Warning });
+        const execution = this.directContext({ ...context, allowedSeverity: Severity.Warning });
         if (!isObservableOperation(operation)) return this.runScoped(operation, input, execution, options) as Promise<QueryResult>;
         const session = await this.openObservableQuery(name, input, execution, options);
         try { return session.rejection ?? await session.current() ?? queryResult(execution, { isReady: false }); }

@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { ArcServer } from '../../ArcServer.js';
+import { hasLocalization } from '../../localization/uiLanguage.js';
 import { BadRequest } from '../../http/BadRequest.js';
 import { getQuery } from '../../http/queryBinding.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
@@ -25,11 +26,14 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
     try {
         if (!await originAllowed(request.headers.get('origin'), request, native, server.options))
             return { status: 403 };
-        const resolved = await resolveConnectionContext(server, request, native);
+        const resolved = await resolveConnectionContext(server, request, native, true);
         if (resolved.authenticationFailed) return { status: 401 };
         if (path === '/.cratis/queries/ws' && !server.canAdmitObservableHubConnection(resolved.context))
             return { status: 503 };
-        if (operation && isObservableOperation(operation)) getQuery(new URL(request.url), operation.schema, true);
+        if (operation && isObservableOperation(operation)) {
+            const localized = hasLocalization(resolved.context);
+            getQuery(new URL(request.url), operation.schema, true, localized, localized);
+        }
         // Shutdown may have started while origin, authentication or tenancy were awaited.
         if (server.coordinatedShutdownStarted) return { status: 503 };
         return { status: 101, resolved };

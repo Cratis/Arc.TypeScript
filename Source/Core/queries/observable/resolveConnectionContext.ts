@@ -1,5 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { localizedExecution } from '../../localization/uiLanguage.js';
+import { serverLocalization } from '../../localization/serverLocalization.js';
 import type { ArcServer } from '../../ArcServer.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
@@ -10,13 +12,15 @@ import { resolveTenant } from '../../tenancy/resolveTenant.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 
 /** Match HTTP authentication, tenancy and correlation for an upgraded or hub connection. */
-export async function resolveConnectionContext(server: ArcServer, request: Request, native?: NativeRequestContext):
+export async function resolveConnectionContext(server: ArcServer, request: Request, native?: NativeRequestContext, webSocket = false):
     Promise<ResolvedConnectionContext> {
-    const initial: ExecutionContext = {
+    let initial: ExecutionContext = {
         correlationId: correlation(request.headers.get(server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')),
         principal: undefined, tenantId: undefined, remoteAddress: native?.remoteAddress,
         signal: request.signal, allowedSeverity: Severity.Warning
     };
+    const localization = serverLocalization.get(server);
+    if (localization) initial = localizedExecution(initial, localization.select(request, webSocket));
     const authentication = server.options.nativePrincipal
         ? { failed: false, principal: native?.principal === undefined ? undefined : verifiedPrincipal(native.principal) }
         : await authenticate(request, server.options.authentication ?? []);

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import WebSocket from 'ws';
 import { normalize, request, startServer } from './harness.mjs';
+import './localization.test.mjs';
 
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const correlationId = '11111111-1111-4111-8111-111111111111';

@@ -22,19 +22,20 @@ async function releaseIterator<T>(iterator: AsyncIterator<T>): Promise<void> {
 
 /** Convert a structural observable or async iterable into a cancellable, bounded stream. */
 export async function* toEmissions<T>(source: ObservableSource<T>, signal: AbortSignal,
-    maximumPending = 256, onProducer?: (release: () => Promise<void>) => void): AsyncGenerator<T> {
+    maximumPending = 256, onProducer?: (release: () => Promise<void>) => void,
+    run: <R>(callback: () => R) => R = callback => callback()): AsyncGenerator<T> {
     if (signal.aborted) return;
     if (Symbol.asyncIterator in source) {
-        const iterator = (source as AsyncIterable<T>)[Symbol.asyncIterator]();
+        const iterator = run(() => (source as AsyncIterable<T>)[Symbol.asyncIterator]());
         let closing: Promise<void> | undefined;
-        const release = (): Promise<void> => closing ??= releaseIterator(iterator);
+        const release = (): Promise<void> => closing ??= run(() => releaseIterator(iterator));
         onProducer?.(release);
         try {
             while (!signal.aborted) {
                 const next = await new Promise<IteratorResult<T>>((resolve, reject) => {
                     const cancel = (): void => reject(aborted());
                     signal.addEventListener('abort', cancel, { once: true });
-                    void iterator.next().then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+                    void run(() => iterator.next()).then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
                 });
                 if (next.done) return;
                 yield next.value;
@@ -49,7 +50,7 @@ export async function* toEmissions<T>(source: ObservableSource<T>, signal: Abort
     let hasFailure = false;
     let unsubscribed = false;
     const notify = (): void => { wake?.(); wake = undefined; };
-    const subscription = (source as Subscribable<T>).subscribe({
+    const subscription = run(() => (source as Subscribable<T>).subscribe({
         next(value) {
             if (finished) return;
             if (pending.length >= maximumPending) {
@@ -61,13 +62,15 @@ export async function* toEmissions<T>(source: ObservableSource<T>, signal: Abort
         },
         error(error) { failure = error; hasFailure = true; finished = true; notify(); },
         complete() { finished = true; notify(); }
-    });
+    }));
     const unsubscribe = (): void => {
         if (unsubscribed) return;
         unsubscribed = true;
         try {
-            if (typeof subscription === 'function') subscription();
-            else subscription.unsubscribe();
+            run(() => {
+                if (typeof subscription === 'function') subscription();
+                else subscription.unsubscribe();
+            });
         } catch (error) { failure = error; }
     };
     const cancel = (): void => { finished = true; unsubscribe(); notify(); };

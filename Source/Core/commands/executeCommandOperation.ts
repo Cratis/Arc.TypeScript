@@ -2,6 +2,8 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { z } from 'zod';
 import type { ArcOptions } from '../ArcOptions.js';
+import { describeValidation } from '../localization/validationDescriptor.js';
+import { hasLocalization } from '../localization/uiLanguage.js';
 import { ServiceDependencyError } from '../dependencyInjection/ServiceDependencyError.js';
 import { recordFailure } from '../execution/failureTracking.js';
 import { throwIfCanceled } from '../execution/throwIfCanceled.js';
@@ -43,7 +45,8 @@ export function commandFailure(context: CommandContext, error: unknown, previous
         validationResults: [...previous?.validationResults ?? [],
             ...(error instanceof ServiceDependencyError ? dependencyFailure(error) : []),
             ...(error instanceof ReadModelForCommandError ?
-                [{ severity: 3, message: error.message, members: [], reason: 'rule' as const }] : [])],
+                [describeValidation({ severity: 3, message: error.message, members: [], reason: 'rule' },
+                    hasLocalization(context), error.reasonDetail, undefined, 'dependencyUnavailable')] : [])],
         authorizationFailureReason: previous?.authorizationFailureReason,
         exceptionMessages: [...previous?.exceptionMessages ?? [],
             ...(error instanceof ReadModelForCommandError ? [] : [String(error)])],
