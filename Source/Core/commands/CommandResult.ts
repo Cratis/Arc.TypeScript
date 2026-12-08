@@ -10,6 +10,8 @@ export interface CommandResult<T = unknown> {
     exceptionMessages: string[];
     exceptionStackTrace: string;
     authorizationFailureReason: string;
+    /** The same request can succeed when retried: the server could not decide. */
+    isRetryable?: boolean;
     isValid: boolean;
     hasExceptions: boolean;
     isSuccess: boolean;

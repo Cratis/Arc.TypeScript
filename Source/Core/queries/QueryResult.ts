@@ -9,6 +9,10 @@ export interface QueryResult<T = unknown> {
     changeSet?: ChangeSet<unknown>;
     isReady: boolean;
     isAuthorized: boolean;
+    /** Why the query was refused, such as `NotAvailable` or `Suspended`; present only when it says. */
+    authorizationFailureReason?: string;
+    /** The same request can succeed when retried: the server could not decide. */
+    isRetryable?: boolean;
     validationResults: ValidationResult[];
     exceptionMessages: string[];
     exceptionStackTrace: string;

@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { ServiceLifetime } from '../dependencyInjection/ServiceLifetime.js';
 import type { Authorization } from '../authorization/Authorization.js';
+import type { AvailabilityExpression } from '../availability/AvailabilityExpression.js';
 import type { ServiceIdentifier } from '../dependencyInjection/ServiceIdentifier.js';
 import type { QueryMetadata } from '../queries/modelBound/QueryMetadata.js';
 import type { ClassType } from './ClassType.js';
@@ -25,6 +26,7 @@ export interface ArtifactMetadata {
     summary?: string;
     methodSummaries?: Map<string, string>;
     authorization?: Authorization;
+    availability?: readonly AvailabilityExpression[];
     path?: string;
     injected?: Map<string, readonly ServiceIdentifier<unknown>[]>;
     generatedBindings?: boolean;

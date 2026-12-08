@@ -4,6 +4,8 @@ import { z } from 'zod';
 import type { ArcOptions } from '../ArcOptions.js';
 import type { DiscoveryAccess } from '../introspection/DiscoveryAccess.js';
 import type { Operation } from './Operation.js';
+import type { CommandResult } from '../commands/CommandResult.js';
+import type { QueryResult } from '../queries/QueryResult.js';
 import { fullyQualifiedName } from './fullyQualifiedName.js';
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
 import type { ObservableSource } from '../queries/observable/ObservableSource.js';
@@ -14,6 +16,11 @@ import { queryOperation } from '../queries/queryOperation.js';
 import { observableOperation } from '../queries/observable/ObservableOperation.js';
 import { authorizationRequirements, validateAuthorization } from '../authorization/authorizationRequirements.js';
 import { InvalidAuthorizationConfiguration } from '../authorization/InvalidAuthorizationConfiguration.js';
+import type { AvailabilityService } from '../availability/AvailabilityService.js';
+import type { AvailableParts } from '../availability/AvailabilitySource.js';
+import { AvailabilityFailure } from '../availability/engine.js';
+import { commandResult } from '../commands/createCommandResult.js';
+import { queryResult } from '../queries/createQueryResult.js';
 
 /** Resolve the HTTP path shared by model-bound operations and generated clients; explicit paths take precedence. */
 export function routeFor(operation: { namespace?: string; routeNamespace?: string; name: string; path?: string }, prefix: string, skip: number, includeName: boolean): string {
@@ -32,7 +39,44 @@ export function includeRouteName(item: { namespace?: string; routeNamespace?: st
     return includeName || items.filter(other => (other.routeNamespace ?? other.namespace ?? '').split('.').slice(skip).join('.') ===
         (item.routeNamespace ?? item.namespace ?? '').split('.').slice(skip).join('.')).length > 1;
 }
-export function createRouteTable(options: ArcOptions, discoveryAccess: DiscoveryAccess, observeHealth: (context: ExecutionContext) => ObservableSource<QueryHealthSnapshot>): {
+/** What the route table needs of availability: the service to gate with, and the source of the observable endpoint. */
+export interface AvailabilityHooks {
+    readonly service: () => AvailabilityService | undefined;
+    readonly observe: (context: ExecutionContext, question: { part?: string; arguments?: unknown }) => ObservableSource<AvailableParts>;
+}
+
+const jsonObject = (value: string | undefined): boolean => {
+    if (value === undefined || value === '') return true;
+    try { const parsed: unknown = JSON.parse(value); return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed); } catch { return false; }
+};
+
+/** Decide availability first, before authorization, validation and the handler: a part that is not available is refused as such. */
+function gated(operation: Operation, service: () => AvailabilityService | undefined): Operation {
+    const refusal = async (input: unknown, context: ExecutionContext): Promise<CommandResult | QueryResult | undefined> => {
+        const availability = service();
+        const part = availability?.partOf(operation);
+        if (!availability || !part) return undefined;
+        try {
+            const decision = await availability.decide(context, part, input);
+            if (decision.isAvailable) return undefined;
+            return operation.kind === 'command'
+                ? commandResult(context, { isAuthorized: false, authorizationFailureReason: decision.reason })
+                : queryResult(context, { isAuthorized: false, authorizationFailureReason: decision.reason });
+        } catch (error) {
+            if (!(error instanceof AvailabilityFailure)) throw error;
+            const values = { exceptionMessages: ['The availability could not be decided. Try again.'], isRetryable: true };
+            return operation.kind === 'command' ? commandResult(context, values) : queryResult(context, values);
+        }
+    };
+    return { ...operation,
+        async run(input, context, options) { return await refusal(input, context) ?? operation.run(input, context, options); },
+        ...operation.validateCommand ? { async validateCommand(input: unknown, context: ExecutionContext) {
+            return (await refusal(input, context) ?? await operation.validateCommand!(input, context)) as CommandResult;
+        } } : {} };
+}
+
+export function createRouteTable(options: ArcOptions, discoveryAccess: DiscoveryAccess, observeHealth: (context: ExecutionContext) => ObservableSource<QueryHealthSnapshot>,
+    availability?: AvailabilityHooks): {
     commands: readonly Operation[]; queries: readonly Operation[]; routes: ReadonlyMap<string, Operation>; endpoints: ReadonlyMap<string, string>
 } {
         const prefix = options.generatedApis?.routePrefix ?? 'api';
@@ -59,18 +103,26 @@ export function createRouteTable(options: ArcOptions, discoveryAccess: Discovery
         const includeQueryName = options.generatedApis?.includeQueryNameInRoute;
         const commandDefinitions = options.commands ?? [];
         const queryDefinitions = [...options.queries ?? [], ...options.observableQueries ?? []];
-        const commands = commandDefinitions.map(item => commandOperation(item, routeFor(item, prefix, skip,
-            includeRouteName(item, commandDefinitions, skip, includeCommandName)), options));
+        const gate = (operation: Operation): Operation => availability ? gated(operation, availability.service) : operation;
+        const commands = commandDefinitions.map(item => gate(commandOperation(item, routeFor(item, prefix, skip,
+            includeRouteName(item, commandDefinitions, skip, includeCommandName)), options)));
         const queries = [
-            ...(options.queries ?? []).map(item => queryOperation(item, routeFor(item, prefix, skip,
-                includeRouteName(item, queryDefinitions, skip, includeQueryName)), false, options)),
-            ...(options.observableQueries ?? []).map(item => observableOperation(item, routeFor(item, prefix, skip,
-                includeRouteName(item, queryDefinitions, skip, includeQueryName)), options)),
+            ...(options.queries ?? []).map(item => gate(queryOperation(item, routeFor(item, prefix, skip,
+                includeRouteName(item, queryDefinitions, skip, includeQueryName)), false, options))),
+            ...(options.observableQueries ?? []).map(item => gate(observableOperation(item, routeFor(item, prefix, skip,
+                includeRouteName(item, queryDefinitions, skip, includeQueryName)), options))),
             ...(options.query?.enableObservableHealth ? [{ ...observableOperation({
                 name: 'ObserveHealth', namespace: 'QueryHealth', path: '/.cratis/queries/health',
                 schema: z.object({}), authorization: { authenticated: true },
                 observe: (_input, context) => observeHealth(context)
-            }, '/.cratis/queries/health', options), internal: true }] : [])
+            }, '/.cratis/queries/health', options), internal: true }] : []),
+            ...(availability ? [{ ...observableOperation({
+                name: 'AvailableParts', namespace: 'Cratis.Arc.Availability', path: '/.cratis/availability',
+                schema: z.object({ part: z.string().optional(), arguments: z.string().optional().refine(jsonObject, 'The arguments must be a JSON object') }),
+                authorization: { anonymous: true },
+                observe: (input, context) => availability.observe(context, { part: input.part || undefined,
+                    arguments: input.arguments ? JSON.parse(input.arguments) as unknown : undefined })
+            }, '/.cratis/availability', options), internal: true }] : [])
         ];
         const routes = new Map<string, Operation>();
         const names = new Set<string>();
