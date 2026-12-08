@@ -19,6 +19,7 @@ import type { ServiceIdentifier } from './dependencyInjection/ServiceIdentifier.
 import type { ServiceRegistration } from './dependencyInjection/ServiceRegistration.js';
 import type { ServiceRegistry } from './dependencyInjection/ServiceRegistry.js';
 import type { CorrelationIdOptions } from './execution/CorrelationIdOptions.js';
+import type { AvailabilityOptions } from './availability/AvailabilityService.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
 import type { HostingOptions } from './http/HostingOptions.js';
 import type { DevelopmentUser } from './identity/DevelopmentUser.js';
@@ -97,6 +98,8 @@ export interface ArcOptions {
     authenticationSchemes?: Readonly<Record<string, AuthenticationHandler>>;
     /** Named policies checked at build time and evaluated in the command/query pipeline. */
     authorizationPolicies?: Readonly<Record<string, AuthorizationPolicyRegistration>>;
+    /** Turns availability on: which parts exist for the caller, decided before authorization. Everything is available without it. */
+    availability?: AvailabilityOptions;
     /** Server-side error logger; never writes exception detail to a redacted response. */
     logger?: (error: unknown, correlationId: string) => void;
     /** Identity details provider for the /.cratis/me endpoint. */

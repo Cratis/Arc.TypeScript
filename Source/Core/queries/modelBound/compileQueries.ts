@@ -110,7 +110,7 @@ function compileQuery(type: ClassType, namespace: string, name: string, declarat
         routeNamespace: metadata.namespace ?? namespace,
         path: metadata.methodRoutes?.get(name) ?? metadata.path,
         summary: metadata.methodSummaries?.get(name), generatedReturn: declaration.result,
-        authorization, schema: z.object(shape), wireOutput: true, wireType: type,
+        authorization, availability: metadata.availability, schema: z.object(shape), wireOutput: true, wireType: type,
         wireInputSchema: z.toJSONSchema(z.object(shape), { io: 'input' }), handlerDependencies: services,
         validate: graph ? (input: unknown, context: { signal: AbortSignal; correlationId: string }) =>
             validateInput(parameters, declaration, graph, input, context) : undefined

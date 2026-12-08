@@ -34,6 +34,9 @@ export function validateMetadata(type: ClassType): void {
     if (metadata.authorization && !validCommand && !metadata.readModel) {
         throw new Error(`Authorization requires @command or @readModel: ${type.name}`);
     }
+    if (metadata.availability && !validCommand && !metadata.readModel) {
+        throw new Error(`Availability requires @command or @readModel: ${type.name}`);
+    }
     if (metadata.fieldOptions?.size) {
         const fields = new Set(fieldsFor(type as WireType).map(field => field.name));
         for (const name of metadata.fieldOptions.keys()) {

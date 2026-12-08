@@ -3,6 +3,8 @@
 import { RequestLocalization } from './localization/RequestLocalization.js';
 import { serverCatalogs, serverLocalization } from './localization/serverLocalization.js';
 import { contextUiLanguage, explicitUiLanguage, hasLanguageContext, localizedExecution, uiLanguage } from './localization/uiLanguage.js';
+import { AvailabilityService } from './availability/AvailabilityService.js';
+import { AvailabilitySource } from './availability/AvailabilitySource.js';
 import type { CommandResult } from './commands/CommandResult.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
 import type { QueryOptions } from './queries/QueryOptions.js';
@@ -81,6 +83,7 @@ export class ArcServer {
     readonly #identitySchema: Record<string, unknown> | undefined;
     readonly #hub: ObservableQueryHub;
     readonly #sessions: ObservableSessions;
+    #availability: AvailabilityService | undefined;
     readonly #generatedMetadata?: ReadonlyMap<ClassType, ArtifactMetadata>;
     #transaction: ShutdownTransaction | undefined;
     #closing: Promise<void> | undefined;
@@ -98,9 +101,14 @@ export class ArcServer {
         this.services = options.services instanceof ServiceRegistry ? options.services : new ServiceRegistry(options.services);
         validateRegistryOptions(options, this.services);
         validateTransportOptions(options);
-        const table = createRouteTable(options, this.discoveryAccess, context => this.#hub.observeHealth(context));
+        const table = createRouteTable(options, this.discoveryAccess, context => this.#hub.observeHealth(context), options.availability ? {
+            service: () => this.#availability,
+            observe: (context, question) => new AvailabilitySource(this.#availability!, context, question)
+        } : undefined);
         this.commands = table.commands;
         this.queries = table.queries;
+        if (options.availability) this.#availability = new AvailabilityService(options.availability, [...table.commands, ...table.queries],
+            options.generatedApis?.segmentsToSkipForRoute ?? 0);
         this.#commandsByName = new Map(this.commands.map(operation => [operation.fullyQualifiedName, operation]));
         this.#queriesByName = new Map(this.queries.map(operation => [operation.fullyQualifiedName, operation]));
         this.routes = table.routes;
@@ -128,6 +136,9 @@ export class ArcServer {
         options?: RunInScopeOptions): Promise<T> {
         return runInScope(this.services, this.#generatedMetadata, scope, callback, options);
     }
+
+    /** Decides what is available to a caller; undefined when the server does not use availability. */
+    get availability(): AvailabilityService | undefined { return this.#availability; }
 
     private runScoped(operation: Operation, input: unknown, context: ExecutionContext, options?: QueryOptions,
         mode = OperationMode.Execute): Promise<CommandResult | QueryResult> {

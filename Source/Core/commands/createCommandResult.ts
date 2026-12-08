@@ -15,6 +15,7 @@ export function commandResult<T>(context: ExecutionContext, values: Partial<Comm
         exceptionStackTrace: values.exceptionStackTrace ?? '', authorizationFailureReason: values.authorizationFailureReason ?? '',
         isValid: validationResults.length === 0, hasExceptions: exceptionMessages.length !== 0, isSuccess
     };
+    if (values.isRetryable) result.isRetryable = true;
     if (isSuccess && values.response != null) result.response = values.response;
     return result;
 }

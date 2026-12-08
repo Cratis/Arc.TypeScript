@@ -1,0 +1,126 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import type { ExecutionContext } from '../execution/ExecutionContext.js';
+import type { Operation } from '../http/Operation.js';
+import type { AvailabilityExpression } from './AvailabilityExpression.js';
+import { absent, AvailabilityFailure, decide, type Decision, type Environment, type NamedCondition, type Part } from './engine.js';
+import { renderAvailabilityTree } from './tree.js';
+import type { AudienceSource, ChangeSource, SuspensionSource } from './sources.js';
+
+/** What the application declares about availability, apart from the gates on its commands and queries. */
+export interface AvailabilityDefinition {
+    /** The audiences the application knows. */
+    readonly audiences?: readonly { readonly name: string; readonly description?: string }[];
+    /** Reusable gates, used with `availableWith(name)`. */
+    readonly blocks?: Readonly<Record<string, AvailabilityExpression>>;
+    /** Gates for every part whose namespace is or starts with the namespace. */
+    readonly scopes?: readonly { readonly namespace: string; readonly gate: AvailabilityExpression }[];
+    /** Named conditions decided in code. */
+    readonly conditions?: Readonly<Record<string, NamedCondition>>;
+    /** Providers of further context values by name, for conditions that read `name.path`. */
+    readonly values?: Readonly<Record<string, (ambient: Readonly<Record<string, unknown>>) => Promise<unknown> | unknown>>;
+}
+
+/** Turns availability on. An application that does not configure it has everything available. */
+export interface AvailabilityOptions {
+    readonly definition?: AvailabilityDefinition;
+    /** Who holds which audience; usually also a {@link ChangeSource} so open observers decide again. */
+    readonly audienceSource?: AudienceSource;
+    readonly suspensionSource?: SuspensionSource;
+    /** Leading namespace segments left out of the module, feature and slice; defaults to the segments skipped for routes. */
+    readonly segmentsToSkip?: number;
+}
+
+/** A command or read model that is not available to the caller, as clients know it. */
+export interface UnavailablePart {
+    readonly name: string;
+    readonly module: string;
+    readonly feature: string;
+    readonly slice: string;
+    readonly reason: string;
+}
+
+/** The module, feature (dotted for sub-features) and slice of a namespace. */
+export function sliceLocation(namespace: string | undefined, segmentsToSkip: number): { module: string; feature: string; slice: string } {
+    const parts = (namespace ? namespace.split('.') : []).slice(segmentsToSkip);
+    if (parts.length === 0) return { module: '', feature: '', slice: '' };
+    if (parts.length === 1) return { module: '', feature: '', slice: parts[0]! };
+    if (parts.length === 2) return { module: '', feature: parts[0]!, slice: parts[1]! };
+    return { module: parts[0]!, feature: parts.slice(1, -1).join('.'), slice: parts.at(-1)! };
+}
+
+/** Decides every command and query of a server over the caller; one gate, run before everything else. */
+export class AvailabilityService {
+    readonly parts: readonly Part[];
+    readonly #byOperation = new Map<string, Part>();
+
+    constructor(readonly options: AvailabilityOptions, operations: readonly Operation[], segmentsToSkip: number) {
+        const definition = options.definition ?? {};
+        const skip = options.segmentsToSkip ?? segmentsToSkip;
+        const parts: Part[] = [];
+        for (const operation of operations.filter(_ => !_.internal)) {
+            const namespace = operation.namespace ?? '';
+            const scopes = [...definition.scopes ?? []]
+                .filter(_ => namespace === _.namespace || namespace.startsWith(_.namespace + '.'))
+                .sort((a, b) => a.namespace.length - b.namespace.length || a.namespace.localeCompare(b.namespace))
+                .map(_ => _.gate);
+            const own = operation.availability === undefined ? [] : Array.isArray(operation.availability) ? operation.availability : [operation.availability];
+            const part: Part = { name: operation.fullyQualifiedName, kind: operation.kind === 'command' ? 'command' : 'readModel',
+                ...sliceLocation(namespace, skip), gates: [...scopes, ...own] };
+            parts.push(part);
+            this.#byOperation.set(operation.fullyQualifiedName, part);
+        }
+        this.parts = parts.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    /** The part of an operation. */
+    partOf(operation: Operation): Part | undefined {
+        return this.#byOperation.get(operation.fullyQualifiedName);
+    }
+
+    /** Decide a part for the caller, over the arguments it is asked with. Throws {@link AvailabilityFailure} when it cannot be decided. */
+    async decide(context: ExecutionContext, part: Part, args?: unknown): Promise<Decision> {
+        const { definition = {}, audienceSource, suspensionSource } = this.options;
+        const subject = { tenant: context.tenantId, user: context.principal?.id };
+        const ambient: Record<string, unknown> = { tenant: context.tenantId ?? absent,
+            identity: { user: context.principal?.id, isSystem: false } };
+        if (args !== undefined) ambient.arguments = args;
+        const environment: Environment = {
+            ambient,
+            audiences: audienceSource === undefined ? undefined : async () => audienceSource.grants(subject),
+            values: Object.fromEntries(Object.entries(definition.values ?? {}).map(([name, provider]) =>
+                [name, async (ambientValues: Readonly<Record<string, unknown>>) => provider(ambientValues)])),
+            blocks: definition.blocks,
+            conditions: definition.conditions,
+            suspended: suspensionSource === undefined ? [] : [...await suspensionSource.suspended()]
+        };
+        try {
+            return await decide(part, environment);
+        } catch (error) {
+            throw error instanceof AvailabilityFailure ? error : new AvailabilityFailure('The availability could not be decided', { cause: error });
+        }
+    }
+
+    /** The parts that are not available to the caller; one part, with its data, when `part` is given. */
+    async unavailable(context: ExecutionContext, question: { part?: string; arguments?: unknown } = {}): Promise<UnavailablePart[]> {
+        const unavailable: UnavailablePart[] = [];
+        for (const part of this.parts.filter(_ => question.part === undefined || _.name === question.part)) {
+            const decision = await this.decide(context, part, question.arguments);
+            if (!decision.isAvailable) unavailable.push({ name: part.name, module: part.module, feature: part.feature, slice: part.slice, reason: decision.reason! });
+        }
+        return unavailable;
+    }
+
+    /** The availability tree of the application as a TypeScript module, for clients to navigate; see {@link renderAvailabilityTree}. */
+    tree(): string {
+        return renderAvailabilityTree(this.parts);
+    }
+
+    /** Tell when audiences or suspensions change, so open observers decide again. */
+    onChanged(listener: () => void): () => void {
+        const sources = [...new Set([this.options.audienceSource, this.options.suspensionSource])]
+            .filter((_): _ is NonNullable<typeof _> & ChangeSource => _ !== undefined && typeof (_ as Partial<ChangeSource>).onChanged === 'function');
+        const stops = sources.map(_ => _.onChanged(listener));
+        return () => stops.forEach(stop => stop());
+    }
+}

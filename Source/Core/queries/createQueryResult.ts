@@ -16,6 +16,8 @@ export function queryResult<T>(context: ExecutionContext, values: Partial<QueryR
         exceptionStackTrace: values.exceptionStackTrace ?? '', paging: values.paging ?? emptyPaging(),
         isValid: validationResults.length === 0, hasExceptions: exceptionMessages.length !== 0, isSuccess
     };
+    if (values.authorizationFailureReason) result.authorizationFailureReason = values.authorizationFailureReason;
+    if (values.isRetryable) result.isRetryable = true;
     if (isSuccess && values.data != null) result.data = values.data;
     return result;
 }

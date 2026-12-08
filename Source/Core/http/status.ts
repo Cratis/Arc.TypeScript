@@ -8,5 +8,6 @@ export function status(result: CommandResult | QueryResult): number {
     if (!result.isAuthorized) return 403;
     if (!result.isValid) return 400;
     if ('isReady' in result && !result.isReady) return 202;
+    if (result.isRetryable) return 503;
     return 500;
 }
