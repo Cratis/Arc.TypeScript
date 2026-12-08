@@ -20,7 +20,8 @@ try {
     const plan = prepareVersion(root, versions[0], { check, allowMajor });
     if (!check) {
         writeVersion(root, plan);
-        execFileSync('yarn', ['install'], { cwd: root, stdio: 'inherit' });
+        // The versions just written change the workspace ranges, so the lockfile has to change: CI runs yarn with --immutable by default.
+        execFileSync('yarn', ['install', '--no-immutable'], { cwd: root, stdio: 'inherit' });
     }
     console.log(`${check ? 'Checked' : 'Set'} version ${plan.version}: ${plan.packages} versioned packages, ${plan.unversioned} unversioned workspaces, ${plan.ranges} internal non-workspace ranges, ${plan.statements} documentation statements, ${plan.constants} generated version constants${check ? '' : `, ${plan.edits.length} files updated; yarn.lock refreshed`}.`);
 } catch (error) {
