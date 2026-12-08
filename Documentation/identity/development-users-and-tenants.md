@@ -47,6 +47,41 @@ The discovery routes resolve a tenant like every other request. With `tenancy.re
 
 A tool such as [Lens](/tools/lens/) reads both routes to fill its pickers, then sends identity and tenant headers with your application's requests. Arc only turns those identity headers into a principal when you registered `microsoftIdentityPlatform()`. [Simulate a signed-in user locally](local-development.md) shows that setup on a loopback host.
 
+## Tell the tool which headers to send
+
+`GET /.cratis/context` tells a tool such as Lens how to present the selected tenant and user, so the tool needs no
+knowledge of your setup:
+
+```json
+{
+  "tenantHeader": "x-cratis-tenant-id",
+  "replaceIdentityHeaders": false,
+  "headers": [{ "name": "x-client-id", "value": "{user.id}", "description": "The subject the gateway authenticated" }]
+}
+```
+
+`tenantHeader` is `tenancy.httpHeader` (default `x-cratis-tenant-id`) when the header is among the tenant sources, and `null`
+otherwise (a query, a claim, a fixed tenant, or your own `tenancy.resolve`), where a tool cannot select a tenant by a header.
+`headers` comes from `developmentContext`, which needs `development: true`:
+
+```ts
+new ArcServer({
+    development: true,
+    developmentContext: {
+        headers: [
+            { name: 'x-client-id', value: '{user.id}', description: 'The subject the gateway authenticated' },
+            { name: 'x-org-id', value: '{user.claims.org_id}' }
+        ]
+    }
+});
+```
+
+A value may use variables the tool fills from the selected user and tenant (`{user.id}`, `{user.name}`, `{user.roles}`,
+`{user.claims.<type>}`, `{tenant.id}`, and more); a header it cannot fill is left out, and the developer can override each
+value in the tool. `replaceIdentityHeaders: true` says the headers carry the identity, so the tool does not send the Microsoft
+`x-ms-client-principal*` ones: use it when your authentication reads other headers. The route follows the same discovery
+access policy as the users and tenants, and every Arc implementation serves the same contract.
+
 ## Related
 
 - [Identity](index.md)

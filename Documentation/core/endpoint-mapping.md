@@ -74,7 +74,7 @@ The server refuses to start rather than serve a weakened contract when a name or
 | --- | --- |
 | `/.cratis/commands`, `/.cratis/queries` | [Introspection](../introspection/index.md) |
 | `/.cratis/identity-details/schema`, `/.cratis/me` | [Identity](../identity/index.md) |
-| `/.cratis/users`, `/.cratis/tenants` | [Development users and tenants](../identity/development-users-and-tenants.md) |
+| `/.cratis/users`, `/.cratis/tenants`, `/.cratis/context` | [Development users and tenants](../identity/development-users-and-tenants.md) |
 | `/.cratis/queries/ws`, `/.cratis/queries/sse` | [Multiplexed observable queries](../queries/observable-query-demultiplexer.md) |
 | `/.cratis/queries/health` | [Query health](../queries/query-health.md), when enabled |
 | `/openapi.json` | [OpenAPI](../open-api/index.md) |

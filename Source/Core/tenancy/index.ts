@@ -3,3 +3,4 @@
 export type { TenancyOptions } from './TenancyOptions.js';
 export { TenantResolverType } from './TenantResolverType.js';
 export type { DevelopmentTenant } from './DevelopmentTenant.js';
+export type { DevelopmentContext, DevelopmentHeader } from './DevelopmentContext.js';

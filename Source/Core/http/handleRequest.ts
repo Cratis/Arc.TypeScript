@@ -72,7 +72,7 @@ async function executeRequest({ server, bindings, request, native, path, operati
     if (introspection && request.method !== 'GET') return response.methodNotAllowed('GET');
     const isIdentity = path === '/.cratis/me';
     const isDiscovery = introspection && !isIdentity;
-    const isProviderDiscovery = path === '/.cratis/users' || path === '/.cratis/tenants';
+    const isProviderDiscovery = path === '/.cratis/users' || path === '/.cratis/tenants' || path === '/.cratis/context';
     const discoveryAccess = server.discoveryAccess;
     if (isDiscovery) response.headers.set('cache-control', 'no-store');
     if (isDiscovery && !discoveryAccess.requireAuthentication && !isProviderDiscovery)

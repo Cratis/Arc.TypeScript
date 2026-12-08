@@ -41,7 +41,7 @@ export function validateOptions(options: ArcOptions): {
         throw new Error('Native principal and Arc authentication handlers cannot be combined');
     if (options.identityDetails && (!(detailsSchema instanceof z.ZodType) || typeof options.identityDetails.provide !== 'function'))
         throw new Error('Identity details require a provider schema');
-    if ((options.developmentUsers || options.developmentTenants) && !options.development)
+    if ((options.developmentUsers || options.developmentTenants || options.developmentContext) && !options.development)
         throw new Error('Discovery providers require development mode');
     const identitySchema = detailsSchema ? z.toJSONSchema(detailsSchema) : undefined;
     const observableLimits = new ObservableLimits(options);
