@@ -31,6 +31,7 @@ import type { QueryPipelineFilter } from './queries/QueryPipelineFilter.js';
 import type { ReadModelInterceptor } from './queries/ReadModelInterceptor.js';
 import type { ObservableQueryDefinition } from './queries/observable/ObservableQueryDefinition.js';
 import type { DevelopmentTenant } from './tenancy/DevelopmentTenant.js';
+import type { DevelopmentContext } from './tenancy/DevelopmentContext.js';
 import type { TenancyOptions } from './tenancy/TenancyOptions.js';
 import type { LocalizationOptions } from './localization/LocalizationOptions.js';
 
@@ -105,6 +106,8 @@ export interface ArcOptions {
     /** Development-only user discovery providers; never enabled by default. */
     developmentUsers?: readonly ((context: ExecutionContext) => readonly DevelopmentUser[] | Promise<readonly DevelopmentUser[]>)[] |
         ((context: ExecutionContext) => readonly DevelopmentUser[] | Promise<readonly DevelopmentUser[]>);
+    /** Development-only headers `GET /.cratis/context` asks a tool such as Lens to send with the selected user and tenant; never enabled by default. */
+    developmentContext?: DevelopmentContext;
     /** Development-only tenant discovery providers; never enabled by default. */
     developmentTenants?: readonly ((context: ExecutionContext) => readonly DevelopmentTenant[] | Promise<readonly DevelopmentTenant[]>)[] |
         ((context: ExecutionContext) => readonly DevelopmentTenant[] | Promise<readonly DevelopmentTenant[]>);

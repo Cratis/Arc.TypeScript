@@ -10,6 +10,8 @@ import type { EndpointResponse } from './EndpointResponse.js';
 import { observe } from '../execution/observability.js';
 import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js';
 import { utf8Bytes } from './utf8Bytes.js';
+import { sourcesFor } from '../tenancy/sourcesFor.js';
+import { TenantResolverType } from '../tenancy/TenantResolverType.js';
 
 /** Resolve the current identity and its client cookie in the provider's scope. */
 export async function handleIdentity(server: ArcServer, bindings: RequestBindings, context: ExecutionContext,
@@ -33,9 +35,27 @@ export async function handleIdentity(server: ArcServer, bindings: RequestBinding
     }) });
 }
 
+/**
+ * How a development tool presents the selected tenant and user: the header that selects the tenant (`null` when the
+ * tenancy options do not select it by a header), whether the headers carry the identity, and the headers to send.
+ */
+export function developmentContext(server: ArcServer): Record<string, unknown> {
+    const tenancy = server.options.tenancy;
+    const header = tenancy?.httpHeader ?? 'x-cratis-tenant-id';
+    const byHeader = !tenancy?.resolve && (!tenancy || sourcesFor(tenancy).includes(TenantResolverType.Header));
+    const development = server.options.developmentContext;
+    return {
+        tenantHeader: byHeader && header.trim().length > 0 ? header : null,
+        replaceIdentityHeaders: development?.replaceIdentityHeaders === true,
+        headers: (development?.headers ?? []).filter(item => item.name.trim().length > 0)
+            .map(item => ({ name: item.name, value: item.value ?? '', description: item.description ?? '' }))
+    };
+}
+
 /** Serve validated development users or tenants from configured providers. */
 export async function handleDiscovery(server: ArcServer, bindings: RequestBindings, path: string,
     context: ExecutionContext, response: EndpointResponse): Promise<Response> {
+    if (path === '/.cratis/context') return response.send(developmentContext(server), 200);
     const provider = path === '/.cratis/users' ? server.options.developmentUsers : server.options.developmentTenants;
     if (!provider) return response.send([], 200);
     const json = await bindings.runProvider(context, async () => {
