@@ -8,6 +8,8 @@
   href: entra-bearer.md
 - name: Accept AuthProxy or EasyAuth identity headers
   href: authproxy-easyauth.md
+- name: Add roles and claims after authentication
+  href: claims-transformation.md
 - name: Authenticate observable query transports
   href: observable-authentication.md
 - name: Show identity in a React frontend

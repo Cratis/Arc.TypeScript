@@ -19,6 +19,7 @@ import { queryResult } from '../queries/createQueryResult.js';
 import { malformed } from './malformed.js';
 import { allowedSeverity } from '../validation/allowedSeverity.js';
 import { authenticate, verifiedPrincipal } from '../authentication/authenticate.js';
+import { transformClaims } from '../authentication/transformClaims.js';
 import { correlation } from '../execution/correlation.js';
 import { Severity } from '../validation/Severity.js';
 import { requestContext } from '../execution/RequestContextStore.js';
@@ -93,11 +94,12 @@ async function executeRequest({ server, bindings, request, native, path, operati
         const trustedNative = typeof native === 'function' ? await native() : native;
         const declarations = authorizationRequirements(operation?.authorization);
         const schemes = [...new Set(declarations.flatMap(item => item.schemes ?? []))];
-        const authentication = server.options.nativePrincipal
+        const authentication = await transformClaims(server.options.nativePrincipal
             ? { failed: false, principal: trustedNative?.principal === undefined ? undefined : verifiedPrincipal(trustedNative.principal) }
             : await authenticate(request, schemes.length
                 ? schemes.map(name => server.options.authenticationSchemes![name]!) : server.options.authentication ?? [],
-                schemes.length ? schemes : undefined);
+                schemes.length ? schemes : undefined), request,
+            { ...server.options, report: reason => void logFailure(new Error(reason)) });
         if (authentication.failed || ((server.options.nativePrincipal || server.options.authentication?.length || schemes.length) &&
             !operation?.authorization?.anonymous &&
             declarations.some(item => item.authenticated || item.roles?.length || item.policy || item.schemes?.length) &&

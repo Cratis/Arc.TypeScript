@@ -4,6 +4,8 @@ import type { z } from 'zod';
 import type { IntrospectionOptions } from './introspection/IntrospectionOptions.js';
 import type { GeneratedApiOptions } from './GeneratedApiOptions.js';
 import type { AuthenticationHandler } from './authentication/AuthenticationHandler.js';
+import type { ClaimsTransformation } from './authentication/ClaimsTransformation.js';
+import type { RolesProvider } from './authentication/RolesProvider.js';
 import type { AuthorizationPolicyRegistration } from './authorization/AuthorizationPolicy.js';
 import type { CommandDefinition } from './commands/CommandDefinition.js';
 import type { CommandContext } from './commands/CommandContext.js';
@@ -94,6 +96,16 @@ export interface ArcOptions {
     observableQueries?: readonly ObservableQueryDefinition<z.ZodType, unknown>[];
     /** Ordered Arc authentication handlers. */
     authentication?: readonly AuthenticationHandler[];
+    /**
+     * Ordered claims transformations run once per request on the authenticated principal, whichever handler (or host,
+     * with `nativePrincipal`) authenticated it. Never run for an anonymous caller.
+     */
+    claimsTransformations?: readonly ClaimsTransformation[];
+    /**
+     * Ordered roles providers run after the claims transformations. The roles they return are added to the principal's,
+     * without duplicates; nothing the credential carried is removed.
+     */
+    rolesProviders?: readonly RolesProvider[];
     /** Named authentication handlers, selected explicitly by @authorize({ schemes }). */
     authenticationSchemes?: Readonly<Record<string, AuthenticationHandler>>;
     /** Named policies checked at build time and evaluated in the command/query pipeline. */
