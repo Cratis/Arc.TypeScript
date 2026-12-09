@@ -17,6 +17,6 @@ describe('when transforming with a transformation', () => {
     });
 
     it('should not fail', () => result.failed.should.equal(false));
-    it('should use the principal it returned', () => (result.principal!.claims as Record<string, string>).department.should.equal('Engineering'));
+    it('should use the principal it returned', () => (result.principal!.claims as Record<string, string>).department!.should.equal('Engineering'));
     it('should keep what the handler established', () => result.principal!.id.should.equal(caller.id));
 });

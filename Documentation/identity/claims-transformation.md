@@ -14,7 +14,11 @@ A roles provider returns role names. Arc **adds** them to the roles the principa
 ```typescript title="Features/Access/rolesFromMembership.ts"
 import { rolesFailed, rolesProvided, type RolesProvider } from '@cratis/arc.core';
 
-export const rolesFromMembership: RolesProvider = async principal => {
+export interface Memberships {
+    rolesOf(subject: string): Promise<readonly string[] | undefined>;
+}
+
+export const rolesFromMembership = (memberships: Memberships): RolesProvider => async principal => {
     const roles = await memberships.rolesOf(principal.id);
     return roles === undefined ? rolesFailed('membership store unavailable') : rolesProvided(roles);
 };
@@ -27,7 +31,11 @@ A claims transformation returns the whole principal. It is the counterpart of AS
 ```typescript title="Features/Access/withDepartment.ts"
 import { transformed, type ClaimsTransformation } from '@cratis/arc.core';
 
-export const withDepartment: ClaimsTransformation = async (principal, request) =>
+export interface Directory {
+    departmentOf(subject: string): Promise<string>;
+}
+
+export const withDepartment = (directory: Directory): ClaimsTransformation => async principal =>
     transformed({ ...principal, claims: { ...(principal.claims as object), department: await directory.departmentOf(principal.id) } });
 ```
 
@@ -36,8 +44,8 @@ Register both on the application:
 ```typescript
 const server = new ArcServer({
     authentication: [microsoftIdentityPlatform()],
-    claimsTransformations: [withDepartment],
-    rolesProviders: [rolesFromMembership]
+    claimsTransformations: [withDepartment(directory)],
+    rolesProviders: [rolesFromMembership(memberships)]
 });
 ```
 

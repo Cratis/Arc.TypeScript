@@ -23,7 +23,7 @@ describe('when providing roles with several providers and a transformation', () 
         });
     });
 
-    it('should run the providers after the transformations', () => seen[0].should.deep.equal(['Viewer', 'FromTransformation']));
-    it('should give each provider the roles the ones before added', () => seen[1].should.deep.equal(['Viewer', 'FromTransformation', 'Editor']));
+    it('should run the providers after the transformations', () => seen[0]!.should.deep.equal(['Viewer', 'FromTransformation']));
+    it('should give each provider the roles the ones before added', () => seen[1]!.should.deep.equal(['Viewer', 'FromTransformation', 'Editor']));
     it('should end with every role', () => result.principal!.roles.should.deep.equal(['Viewer', 'FromTransformation', 'Editor', 'Admin']));
 });

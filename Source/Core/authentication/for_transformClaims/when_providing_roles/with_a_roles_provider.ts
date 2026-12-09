@@ -16,5 +16,5 @@ describe('when providing roles', () => {
 
     it('should add the roles to those the credential carried', () => result.principal!.roles.should.deep.equal(['Viewer', 'Editor']));
     it('should not add a role twice', () => result.principal!.roles.filter(role => role === 'Viewer').length.should.equal(1));
-    it('should keep the claims', () => (result.principal!.claims as Record<string, string>).tenant.should.equal('north'));
+    it('should keep the claims', () => (result.principal!.claims as Record<string, string>).tenant!.should.equal('north'));
 });
