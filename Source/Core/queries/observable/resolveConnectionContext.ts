@@ -7,6 +7,7 @@ import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import { Severity } from '../../validation/Severity.js';
 import { authenticate, verifiedPrincipal } from '../../authentication/authenticate.js';
+import { transformClaims } from '../../authentication/transformClaims.js';
 import { correlation } from '../../execution/correlation.js';
 import { resolveTenant } from '../../tenancy/resolveTenant.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
@@ -21,9 +22,10 @@ export async function resolveConnectionContext(server: ArcServer, request: Reque
     };
     const localization = serverLocalization.get(server);
     if (localization) initial = localizedExecution(initial, localization.select(request, webSocket));
-    const authentication = server.options.nativePrincipal
+    const authentication = await transformClaims(server.options.nativePrincipal
         ? { failed: false, principal: native?.principal === undefined ? undefined : verifiedPrincipal(native.principal) }
-        : await authenticate(request, server.options.authentication ?? []);
+        : await authenticate(request, server.options.authentication ?? []), request,
+        { ...server.options, report: reason => server.options.logger?.(new Error(reason), initial.correlationId) });
     if (authentication.failed) return { context: initial, authenticationFailed: true };
     const tenant = await resolveTenant(server.options, request, authentication.principal, native);
     return { context: Object.freeze({ ...initial, principal: authentication.principal, tenantId: tenant }), authenticationFailed: false };
