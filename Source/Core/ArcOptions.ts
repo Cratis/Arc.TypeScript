@@ -37,6 +37,9 @@ import type { DevelopmentTenant } from './tenancy/DevelopmentTenant.js';
 import type { DevelopmentContext } from './tenancy/DevelopmentContext.js';
 import type { TenancyOptions } from './tenancy/TenancyOptions.js';
 import type { LocalizationOptions } from './localization/LocalizationOptions.js';
+import type { RehearsalDeclaration } from './rehearsals/RehearsalDefinition.js';
+import type { SwitchingOptions } from './switching/SwitchingOptions.js';
+import type { Audit } from './auditing/Audit.js';
 
 /** Options shared by the low-level Arc server and model-bound application builder. */
 export interface ArcOptions {
@@ -112,6 +115,12 @@ export interface ArcOptions {
     authorizationPolicies?: Readonly<Record<string, AuthorizationPolicyRegistration>>;
     /** Turns availability on: which parts exist for the caller, decided before authorization. Everything is available without it. */
     availability?: AvailabilityOptions;
+    /** The rehearsals the application declares: stages inside the production deployment that a request can run in. */
+    rehearsals?: readonly RehearsalDeclaration[];
+    /** What callers may switch outside Development: rehearsals, availability overrides and the reported tenant selection. */
+    switching?: SwitchingOptions;
+    /** Where switching and availability override use are audited; defaults to a structured log entry and a span event. */
+    audit?: Audit;
     /** Server-side error logger; never writes exception detail to a redacted response. */
     logger?: (error: unknown, correlationId: string) => void;
     /** Identity details provider for the /.cratis/me endpoint. */

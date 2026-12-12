@@ -10,6 +10,7 @@ import { authenticate, verifiedPrincipal } from '../../authentication/authentica
 import { transformClaims } from '../../authentication/transformClaims.js';
 import { correlation } from '../../execution/correlation.js';
 import { resolveTenant } from '../../tenancy/resolveTenant.js';
+import { admitRehearsal } from '../../rehearsals/admitRehearsal.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 
 /** Match HTTP authentication, tenancy and correlation for an upgraded or hub connection. */
@@ -28,5 +29,8 @@ export async function resolveConnectionContext(server: ArcServer, request: Reque
         { ...server.options, report: reason => server.options.logger?.(new Error(reason), initial.correlationId) });
     if (authentication.failed) return { context: initial, authenticationFailed: true };
     const tenant = await resolveTenant(server.options, request, authentication.principal, native);
-    return { context: Object.freeze({ ...initial, principal: authentication.principal, tenantId: tenant }), authenticationFailed: false };
+    const identified = { ...initial, principal: authentication.principal, tenantId: tenant };
+    // Throws RehearsalNotAllowed: a connection asking for a rehearsal it may not use is refused like an HTTP request.
+    const rehearsal = await admitRehearsal(server, request, identified);
+    return { context: Object.freeze({ ...identified, rehearsal }), authenticationFailed: false };
 }

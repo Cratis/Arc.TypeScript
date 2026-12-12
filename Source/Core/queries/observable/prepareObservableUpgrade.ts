@@ -7,6 +7,7 @@ import { getQuery } from '../../http/queryBinding.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import { correlation } from '../../execution/correlation.js';
 import { TenantRequestError } from '../../tenancy/TenantRequestError.js';
+import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import { isObservableOperation } from './ObservableOperation.js';
 import { originAllowed } from './originAllowed.js';
 import { resolveConnectionContext } from './resolveConnectionContext.js';
@@ -39,7 +40,7 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
         return { status: 101, resolved };
     } catch (error) {
         if (error instanceof BadRequest) return { status: 400 };
-        if (error instanceof TenantRequestError) return { status: error.status };
+        if (error instanceof TenantRequestError || error instanceof RehearsalNotAllowed) return { status: error.status };
         try { await server.options.logger?.(error, correlationId); }
         catch { /* The HTTP rejection remains terminal when logging also fails. */ }
         return { status: 500 };

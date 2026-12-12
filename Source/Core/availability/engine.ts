@@ -9,6 +9,9 @@ export enum AvailabilityOutcome { Available = 'available', Unavailable = 'unavai
 export const NotAvailable = 'NotAvailable';
 export const Suspended = 'Suspended';
 
+/** The cause of a part the caller's availability overrides switched off. */
+export const SwitchedOff = 'Switched off by an availability override';
+
 /** What an audience provider returns when the audiences cannot be decided: every `for` and `not` is unknown. */
 export const undecided: unique symbol = Symbol('Arc.availability.undecided');
 
@@ -50,6 +53,8 @@ export interface Environment {
     readonly blocks?: Readonly<Record<string, AvailabilityExpression>>;
     readonly conditions?: Readonly<Record<string, NamedCondition>>;
     readonly suspended?: readonly string[];
+    /** What the caller's own overrides switch for a part; decided after suspensions and before every gate. */
+    readonly switched?: (part: Part) => 'on' | 'off' | undefined;
 }
 
 /** What was decided, and the causes of a closed gate (for logs; never sent to the caller). */
@@ -71,12 +76,26 @@ export function covers(path: string, partPathValue: string, name: string): boole
     return partPathValue === path || partPathValue.startsWith(path + '/') || name === path;
 }
 
+/** The module, feature and slice segments of a part, the feature split at its dots; the part paths overrides name. */
+export function segmentsOf(part: Pick<Part, 'module' | 'feature' | 'slice'>): readonly string[] {
+    return [part.module, ...part.feature.split('.'), part.slice].filter(_ => _.length > 0);
+}
+
+/** Whether a `/`-separated part path is, or is an ancestor of, the segments. */
+export function isWithin(segments: readonly string[], path: string): boolean {
+    const ancestor = path.split('/').filter(_ => _.length > 0);
+    return ancestor.length > 0 && ancestor.length <= segments.length && ancestor.every((segment, index) => segments[index] === segment);
+}
+
 /** The path of a part. */
 export function pathOf(part: Pick<Part, 'module' | 'feature' | 'slice' | 'name'>): string {
     return partPath(part.module, part.feature, part.slice, part.name);
 }
 
-/** Decide a part: a suspension first, before any gate; then every gate down the path must hold. */
+/**
+ * Decide a part: a suspension first, which nothing overrides; then what the caller's overrides switch; then every gate down
+ * the path must hold.
+ */
 export async function decide(part: Part, environment: Environment): Promise<Decision> {
     const path = pathOf(part);
     const ownerPath = part.owner === undefined ? undefined : partPath(part.module, part.feature, part.slice, part.owner);
@@ -84,6 +103,10 @@ export async function decide(part: Part, environment: Environment): Promise<Deci
         if (covers(suspended, path, part.name) || (part.owner !== undefined && covers(suspended, ownerPath!, part.owner))) {
             return { isAvailable: false, isSuspended: true, causes: [], reason: Suspended };
         }
+    }
+    switch (environment.switched?.(part)) {
+        case 'off': return { isAvailable: false, isSuspended: false, causes: [SwitchedOff], reason: NotAvailable };
+        case 'on': return { isAvailable: true, isSuspended: false, causes: [] };
     }
     const [outcome, causes] = await new Evaluation(environment).all(part.gates, []);
     return outcome === AvailabilityOutcome.Available

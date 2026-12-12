@@ -30,8 +30,11 @@ const query = z.object({ keepAliveIntervalMs: interval.optional(),
     observableShutdownTimeoutMs: integer(1).optional(), enableObservableHealth: boolean.optional() });
 const hosting = z.object({ applicationUrl: z.string().min(1).optional(), maxBodyBytes: integer(1).optional() });
 const introspection = z.object({ enabled: boolean.optional(), requireAuthentication: boolean.optional(), roles: z.string().optional() });
+const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional(),
+    rehearsalRoles: z.string().optional(), overrideRoles: z.string().optional(),
+    overridePermission: z.preprocess(value => typeof value === 'string' ? value.toLowerCase() : value, z.enum(['none', 'narrow', 'widen'])).optional() });
 const arc = z.object({ development: boolean.optional(), exposeExceptionDetails: boolean.optional(),
-    introspection: introspection.optional(),
+    introspection: introspection.optional(), switching: switching.optional(),
     correlationId: z.object({ httpHeader: z.string().min(1).optional() }).optional(), tenancy: tenancy.optional(),
     generatedApis: generatedApis.optional(), query: query.optional(), hosting: hosting.optional() });
 const chronicle = z.object({ connectionString: z.string().min(1).optional(), eventStore: z.string().min(1).optional() });
@@ -50,7 +53,9 @@ const names: Record<string, string> = {
     cratis: 'Cratis', arc: 'Arc', chronicle: 'Chronicle', mongodb: 'MongoDB', generatedapis: 'generatedApis',
     connectionstring: 'connectionString', eventstore: 'eventStore', server: 'server', database: 'database',
     development: 'development', exposeexceptiondetails: 'exposeExceptionDetails', correlationid: 'correlationId',
-    introspection: 'introspection', enabled: 'enabled', requireauthentication: 'requireAuthentication', roles: 'roles',
+    introspection: 'introspection', enabled: 'enabled', switching: 'switching', allowtenantswitching: 'allowTenantSwitching',
+    allowrehearsalswitching: 'allowRehearsalSwitching', rehearsalroles: 'rehearsalRoles', overridepermission: 'overridePermission',
+    overrideroles: 'overrideRoles', requireauthentication: 'requireAuthentication', roles: 'roles',
     tenancy: 'tenancy', query: 'query', hosting: 'hosting', httpheader: 'httpHeader',
     resolvertype: 'resolverType', basedomain: 'baseDomain', queryparameter: 'queryParameter', claimtype: 'claimType',
     fixedtenantid: 'fixedTenantId', developmenttenantid: 'fixedTenantId', required: 'required',
@@ -102,7 +107,7 @@ function warnUnknown(root: Section, logger?: (error: unknown, correlationId: str
         if (!isSection(section)) continue;
         for (const key of Object.keys(section)) if (!keys.includes(key)) logger(new Error(`Unknown Cratis configuration key: Cratis:${name}:${key}`), '');
         if (name !== 'Arc') continue;
-        const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection };
+        const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching };
         for (const [nested, childSchema] of Object.entries(nestedSections)) {
             const child = section[nested];
             if (!isSection(child)) continue;

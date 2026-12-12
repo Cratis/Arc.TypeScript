@@ -1,0 +1,82 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import type { Principal } from '../identity/Principal.js';
+import { RehearsalHeaders } from '../rehearsals/RehearsalHeaders.js';
+import { isValidRehearsalName } from '../rehearsals/RehearsalName.js';
+import { RehearsalRefusal } from '../rehearsals/RehearsalRefusal.js';
+import type { RehearsalResolution } from '../rehearsals/RehearsalResolution.js';
+import type { Rehearsals } from '../rehearsals/Rehearsals.js';
+import { RehearsalTrust } from '../rehearsals/RehearsalTrust.js';
+import type { AvailabilityOverridePermission } from './AvailabilityOverridePermission.js';
+import { roleSwitchingPolicy } from './roleSwitchingPolicy.js';
+import type { SwitchingOptions } from './SwitchingOptions.js';
+import type { SwitchingPolicy } from './SwitchingPolicy.js';
+import type { SelectableRehearsals, SwitchingState, SwitchingStatus } from './SwitchingStatus.js';
+
+function header(headers: Headers, name: string): string | undefined {
+    const value = headers.get(name)?.trim();
+    return value ? value : undefined;
+}
+
+/**
+ * Applies the rehearsal trust rules of a host that verifies no forwarded identity proof:
+ * - On a Development host, the rehearsal and overrides headers are accepted directly, with the override permission `widen`.
+ * - On any other host, the application lock (`allowRehearsalSwitching`) and the switching policy decide for the caller.
+ *
+ * A rehearsal that is asked for and not allowed is refused, never silently ignored. Overrides the caller may not apply are
+ * dropped. The `x-cratis-branch` and `x-cratis-availability-override-permission` headers are never read.
+ */
+export class Switching {
+    readonly policy: SwitchingPolicy;
+
+    constructor(readonly rehearsals: Rehearsals, readonly options: SwitchingOptions = {}, readonly development = false) {
+        this.policy = options.policy ?? roleSwitchingPolicy(options);
+    }
+
+    /** Whether AuthProxy may confirm selections: rehearsal switching or an override permission is configured. */
+    static isOffered(options: SwitchingOptions | undefined): boolean {
+        return options?.allowRehearsalSwitching === true || (options?.overridePermission ?? 'none') !== 'none';
+    }
+
+    /** Decide the rehearsal and overrides a request may use. */
+    async resolve(headers: Headers, principal: Principal | undefined): Promise<RehearsalResolution> {
+        const requested = header(headers, RehearsalHeaders.rehearsal);
+        const overrides = header(headers, RehearsalHeaders.availabilityOverrides);
+        if (requested !== undefined && !isValidRehearsalName(requested)) return { accepted: false, refusal: RehearsalRefusal.Malformed };
+        const rehearsal = requested === undefined ? undefined : this.rehearsals.get(requested);
+        if (requested !== undefined && !rehearsal) return { accepted: false, refusal: RehearsalRefusal.Undeclared };
+        if (this.development) return { accepted: true, rehearsal, overrides, overridePermission: 'widen', trust: RehearsalTrust.Development };
+        if (rehearsal) {
+            if (this.options.allowRehearsalSwitching !== true) return { accepted: false, refusal: RehearsalRefusal.SwitchingNotAllowed };
+            if (!await this.policy.canSelectRehearsal(principal, rehearsal)) return { accepted: false, refusal: RehearsalRefusal.NotPermitted };
+        }
+        const overridePermission = overrides === undefined ? 'none' : await this.policy.overridePermissionFor(principal);
+        const permitted = overridePermission === 'none' ? undefined : overrides;
+        return { accepted: true, rehearsal, overrides: permitted, overridePermission,
+            trust: rehearsal || permitted ? RehearsalTrust.Policy : RehearsalTrust.Default };
+    }
+
+    /** The rehearsals the caller may select and how far it may override availability, as AuthProxy confirms them. */
+    async selectable(principal: Principal | undefined): Promise<SelectableRehearsals> {
+        const rehearsals: string[] = [];
+        if (this.options.allowRehearsalSwitching === true && principal?.isAuthenticated === true)
+            for (const rehearsal of this.rehearsals.all)
+                if (await this.policy.canSelectRehearsal(principal, rehearsal)) rehearsals.push(rehearsal.name);
+        return { rehearsals, overridePermission: await this.#permissionFor(principal) };
+    }
+
+    /** What the caller can switch, for `/.cratis/me`. */
+    async describe(principal: Principal | undefined): Promise<SwitchingStatus> {
+        const declared = this.rehearsals.all.length > 0;
+        const tenant: SwitchingState = this.development || this.options.allowTenantSwitching === true ? 'selectable' : 'fixed';
+        const user: SwitchingState = this.development ? 'selectable' : 'fixed';
+        if (this.development) return { tenant, rehearsal: declared ? 'selectable' : 'fixed', user, overrides: 'widen' };
+        const selectable = await this.selectable(principal);
+        const rehearsal: SwitchingState = !declared ? 'fixed' : selectable.rehearsals.length > 0 ? 'selectable' : 'not-allowed';
+        return { tenant, rehearsal, user, overrides: selectable.overridePermission };
+    }
+
+    async #permissionFor(principal: Principal | undefined): Promise<AvailabilityOverridePermission> {
+        return principal?.isAuthenticated === true ? await this.policy.overridePermissionFor(principal) : 'none';
+    }
+}

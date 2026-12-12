@@ -3,7 +3,10 @@
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
 import type { Operation } from '../http/Operation.js';
 import type { AvailabilityExpression } from './AvailabilityExpression.js';
-import { absent, AvailabilityFailure, decide, type Decision, type Environment, type NamedCondition, type Part } from './engine.js';
+import { productionRehearsalContext, type RehearsalContext } from '../rehearsals/RehearsalContext.js';
+import { absent, AvailabilityFailure, decide, isWithin, segmentsOf, undecided, type Decision, type Environment, type NamedCondition, type Part } from './engine.js';
+import { createAvailabilityOverrideManifest, type AvailabilityOverrideManifest } from './AvailabilityOverrideManifest.js';
+import type { AvailabilityOverrides } from './AvailabilityOverrides.js';
 import { renderAvailabilityTree } from './tree.js';
 import type { AudienceSource, ChangeSource, SuspensionSource } from './sources.js';
 
@@ -49,10 +52,21 @@ export function sliceLocation(namespace: string | undefined, segmentsToSkip: num
     return { module: parts[0]!, feature: parts.slice(1, -1).join('.'), slice: parts.at(-1)! };
 }
 
+/** What the overrides switch for a part: off wins over on, and a path covers everything beneath it. */
+function switchOf(overrides: AvailabilityOverrides): (part: Part) => 'on' | 'off' | undefined {
+    return part => {
+        if (overrides.enabledPaths.length === 0 && overrides.disabledPaths.length === 0) return undefined;
+        const segments = segmentsOf(part);
+        if (overrides.disabledPaths.some(path => isWithin(segments, path))) return 'off';
+        return overrides.enabledPaths.some(path => isWithin(segments, path)) ? 'on' : undefined;
+    };
+}
+
 /** Decides every command and query of a server over the caller; one gate, run before everything else. */
 export class AvailabilityService {
     readonly parts: readonly Part[];
     readonly #byOperation = new Map<string, Part>();
+    #overrideManifest: Promise<AvailabilityOverrideManifest> | undefined;
 
     constructor(readonly options: AvailabilityOptions, operations: readonly Operation[], segmentsToSkip: number) {
         const definition = options.definition ?? {};
@@ -81,24 +95,38 @@ export class AvailabilityService {
     /** Decide a part for the caller, over the arguments it is asked with. Throws {@link AvailabilityFailure} when it cannot be decided. */
     async decide(context: ExecutionContext, part: Part, args?: unknown): Promise<Decision> {
         const { definition = {}, audienceSource, suspensionSource } = this.options;
+        const layers = context.rehearsal ?? productionRehearsalContext;
         const subject = { tenant: context.tenantId, user: context.principal?.id };
         const ambient: Record<string, unknown> = { tenant: context.tenantId ?? absent,
             identity: { user: context.principal?.id, isSystem: false } };
         if (args !== undefined) ambient.arguments = args;
         const environment: Environment = {
             ambient,
-            audiences: audienceSource === undefined ? undefined : async () => audienceSource.grants(subject),
+            audiences: async () => this.#layered(layers, audienceSource === undefined ? [] : await audienceSource.grants(subject)),
             values: Object.fromEntries(Object.entries(definition.values ?? {}).map(([name, provider]) =>
                 [name, async (ambientValues: Readonly<Record<string, unknown>>) => provider(ambientValues)])),
             blocks: definition.blocks,
             conditions: definition.conditions,
-            suspended: suspensionSource === undefined ? [] : [...await suspensionSource.suspended()]
+            suspended: [...suspensionSource === undefined ? [] : await suspensionSource.suspended(), ...layers.rehearsal?.suspends ?? []],
+            switched: switchOf(layers.overrides)
         };
         try {
             return await decide(part, environment);
         } catch (error) {
             throw error instanceof AvailabilityFailure ? error : new AvailabilityFailure('The availability could not be decided', { cause: error });
         }
+    }
+
+    /** The audiences the application declares; only these can be granted by a rehearsal or switched by an override. */
+    get declaredAudiences(): readonly { readonly name: string; readonly description?: string }[] {
+        return this.options.definition?.audiences ?? [];
+    }
+
+    /** The entries availability overrides are encoded against: the declared audiences and every module, feature and slice path. */
+    overrideManifest(): Promise<AvailabilityOverrideManifest> {
+        this.#overrideManifest ??= createAvailabilityOverrideManifest(this.declaredAudiences.map(_ => _.name),
+            this.parts.flatMap(part => segmentsOf(part).map((_, index, segments) => segments.slice(0, index + 1).join('/'))));
+        return this.#overrideManifest;
     }
 
     /** The parts that are not available to the caller; one part, with its data, when `part` is given. */
@@ -114,6 +142,15 @@ export class AvailabilityService {
     /** The availability tree of the application as a TypeScript module, for clients to navigate; see {@link renderAvailabilityTree}. */
     tree(): string {
         return renderAvailabilityTree(this.parts);
+    }
+
+    // The real grants, then the rehearsal preset, then the caller's overrides; nothing is layered over undecided audiences.
+    #layered(context: RehearsalContext, held: readonly string[] | typeof undecided | undefined): readonly string[] | typeof undecided | undefined {
+        if (!Array.isArray(held)) return held;
+        const declared = new Set(this.declaredAudiences.map(_ => _.name));
+        const audiences = new Set([...held, ...(context.rehearsal?.grants ?? []).filter(_ => declared.has(_)), ...context.overrides.enabledAudiences]);
+        for (const audience of context.overrides.disabledAudiences) audiences.delete(audience);
+        return [...audiences];
     }
 
     /** Tell when audiences or suspensions change, so open observers decide again. */

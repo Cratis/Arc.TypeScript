@@ -76,7 +76,8 @@ for (const host of hosts) for (const secure of [false, true]) describe(`when ${h
         it('should return the authenticated identity', () => {
             result.status.should.equal(200);
             identity.should.deep.equal({ id: 'test', name: 'Élise 🌍', roles: ['Reader'], isAuthenticated: true,
-                isAuthorized: true, details: { label: 'naïve 東京' } });
+                isAuthorized: true, details: { label: 'naïve 東京' }, rehearsal: null,
+                switching: { tenant: 'selectable', rehearsal: 'fixed', user: 'selectable', overrides: 'widen' } });
         });
         it('should disable caching', () => { result.headers['cache-control']?.should.equal('no-store'); });
         it('should replace a forged correlation', () => { result.headers['x-correlation-id']?.should.not.equal('forged'); });

@@ -5,6 +5,12 @@ import { serverCatalogs, serverLocalization } from './localization/serverLocaliz
 import { contextUiLanguage, explicitUiLanguage, hasLanguageContext, localizedExecution, uiLanguage } from './localization/uiLanguage.js';
 import { AvailabilityService } from './availability/AvailabilityService.js';
 import { AvailabilitySource } from './availability/AvailabilitySource.js';
+import type { AvailabilityOverrideManifest } from './availability/AvailabilityOverrideManifest.js';
+import type { Audit } from './auditing/Audit.js';
+import { LoggingAudit } from './auditing/LoggingAudit.js';
+import { Rehearsals } from './rehearsals/Rehearsals.js';
+import { Switching } from './switching/Switching.js';
+import { isDevelopmentEnvironment } from './execution/isDevelopmentEnvironment.js';
 import type { CommandResult } from './commands/CommandResult.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
 import type { QueryOptions } from './queries/QueryOptions.js';
@@ -68,6 +74,10 @@ export class ArcServer {
     readonly options: ArcOptions;
     /** Root service registry. */
     readonly services: ServiceRegistry;
+    /** The declared rehearsals and the trust rules that decide which one a request runs in. */
+    readonly switching: Switching;
+    /** Where switching and override use are audited. */
+    readonly audit: Audit;
     /** @internal Hosting transport budgets. */
     readonly observableLimits: ObservableLimits;
     readonly #ownsServices: boolean;
@@ -97,6 +107,8 @@ export class ArcServer {
         this.#identitySchema = validated.identitySchema;
         this.observableLimits = validated.observableLimits;
         this.discoveryAccess = resolveDiscoveryAccess(this.options);
+        this.switching = new Switching(new Rehearsals(options.rehearsals), options.switching, isDevelopmentEnvironment(options));
+        this.audit = options.audit ?? new LoggingAudit();
         this.#ownsServices = !(options.services instanceof ServiceRegistry);
         this.services = options.services instanceof ServiceRegistry ? options.services : new ServiceRegistry(options.services);
         validateRegistryOptions(options, this.services);
@@ -139,6 +151,9 @@ export class ArcServer {
 
     /** Decides what is available to a caller; undefined when the server does not use availability. */
     get availability(): AvailabilityService | undefined { return this.#availability; }
+
+    /** The entries availability overrides are encoded against; undefined when the server does not use availability. */
+    async overrideManifest(): Promise<AvailabilityOverrideManifest | undefined> { return this.#availability?.overrideManifest(); }
 
     private runScoped(operation: Operation, input: unknown, context: ExecutionContext, options?: QueryOptions,
         mode = OperationMode.Execute): Promise<CommandResult | QueryResult> {

@@ -146,6 +146,9 @@ A body larger than `hosting.maxBodyBytes`, measured by `Content-Length` or while
 | `introspection.enabled` | `true` | `Cratis:Arc:Introspection:Enabled`, or `Cratis__Arc__Introspection__Enabled=false` in the deployment. Code wins; invalid boolean values fail setup. Disabling catalogs does not bypass identity-discovery authentication checks or warnings. |
 | `introspection.requireAuthentication` | Unset | Anonymous only in Development. `false` opts out; `true` requires authentication everywhere and fails startup without authentication configured. |
 | `introspection.roles` | None | Comma-separated nonempty roles, any one of which grants access. Implies authentication; cannot be combined with `requireAuthentication: false`. |
+| `rehearsals` | None | Code-only declared rehearsals, also declared through `addRehearsal`; see [Rehearsals](../rehearsals.md). |
+| `switching` | Everything off | `Cratis:Arc:Switching`: `AllowRehearsalSwitching`, `RehearsalRoles`, `OverridePermission`, `OverrideRoles` and `AllowTenantSwitching` decide what callers may switch outside Development; `switching.policy` is code-only. See [Rehearsals](../rehearsals.md#select-a-rehearsal-per-request). |
+| `audit` | `LoggingAudit` | Code-only destination for audited switching and override use; see [Rehearsals](../rehearsals.md#audit). |
 
 ## A note on CORS
 
