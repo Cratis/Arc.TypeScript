@@ -17,7 +17,10 @@ The language-neutral [Arc HTTP contract](/arc/http-contract/) is the specificati
 | `/.cratis/queries/sse`, `/.cratis/queries/sse/subscribe`, `/.cratis/queries/sse/unsubscribe` | GET, and authenticated POST | Multiplexed SSE stream and its caller-bound controls |
 | `/.cratis/commands`, `/.cratis/queries` | GET | Command and query metadata with input JSON Schema |
 | `/.cratis/identity-details/schema` | GET | Identity details JSON Schema, or `{}` |
-| `/.cratis/me` | GET, when an identity details provider exists | 401 anonymous, 403 provider denied, 200 identity JSON with display cookie |
+| `/.cratis/me` | GET, when an identity details provider exists | 401 anonymous, 403 provider denied, 200 identity JSON, with `rehearsal` and `switching`, and a display cookie |
+| `/.cratis/rehearsals` | GET | The declared [rehearsals](../rehearsals.md) and their presets |
+| `/.cratis/availability/model` | GET, when availability is configured | The request's availability overrides and the entries they are encoded against |
+| `/.cratis/rehearsals/selectable` | GET, when switching is offered | The rehearsals and override permission AuthProxy may confirm for the authenticated caller |
 | `/.cratis/users`, `/.cratis/tenants` | GET | `[]` by default; opt-in development discovery |
 | `/.cratis/queries/health` | GET and `QUERY`, when enabled | Caller-scoped hub health; requires authentication |
 | `/openapi.json` | GET | OpenAPI 3.1 document |
@@ -34,6 +37,8 @@ The catalogs, identity schema, users, tenants, and `/openapi.json` are anonymous
 | `X-Allowed-Severity` | Request | `0`, `1`, or `2` on commands; `3` is capped to `2`; ignored on queries |
 | `x-cratis-tenant-id` (configurable) | Request | The requested tenant without `tenancy.resolve` or another configured tenant source |
 | `Authorization` | Request | Read only by the authentication handlers you configure |
+| `x-cratis-rehearsal` | Request | The rehearsal the request runs in; refused with 403 when the caller may not use it |
+| `x-cratis-availability-overrides` | Request | The caller's availability overrides, `v1.<manifestVersion>.<bits>`, limited by its override permission |
 | `Cache-Control: no-store` | Response | On `QUERY` responses, discovery responses, and `/.cratis/me` |
 | `Allow` | Response | On 405 answers |
 | `Retry-After: 1` | Response | On observable admission 503 answers |
