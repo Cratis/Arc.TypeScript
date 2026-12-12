@@ -20,8 +20,10 @@ export async function handleIdentity(server: ArcServer, bindings: RequestBinding
         const details = await server.options.identityDetails!.provide(principal, context);
         if (details === undefined) return undefined;
         const parsed = server.options.identityDetails!.schema!.parse(details);
+        // The current rehearsal and what the caller can switch let the frontend show where it runs and what it may change.
         const identity = { id: principal.id, name: principal.name ?? '', isAuthenticated: true, isAuthorized: true,
-            roles: principal.roles, details: parsed };
+            roles: principal.roles, details: parsed, rehearsal: context.rehearsal?.rehearsal?.name ?? null,
+            switching: await server.switching.describe(principal) };
         const serialized = JSON.stringify(identity);
         // atob() in the existing client decodes bytes as Latin-1, not UTF-8.
         const cookieJson = serialized.replace(/[\u007f-\uffff]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);

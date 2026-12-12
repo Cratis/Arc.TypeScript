@@ -21,6 +21,8 @@ import type { AvailableParts } from '../availability/AvailabilitySource.js';
 import { AvailabilityFailure } from '../availability/engine.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
+import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
+import { Switching } from '../switching/Switching.js';
 
 /** Resolve the HTTP path shared by model-bound operations and generated clients; explicit paths take precedence. */
 export function routeFor(operation: { namespace?: string; routeNamespace?: string; name: string; path?: string }, prefix: string, skip: number, includeName: boolean): string {
@@ -134,7 +136,10 @@ export function createRouteTable(options: ArcOptions, discoveryAccess: Discovery
             ['/.cratis/queries/sse/subscribe', 'POST'], ['/.cratis/queries/sse/unsubscribe', 'POST']
         ]);
         if (options.identityDetails) endpoints.set('/.cratis/me', 'GET');
-        const reserved = new Set([...endpoints.keys(), '/.cratis/me']);
+        if (discoveryAccess.mapped) endpoints.set(RehearsalRoutes.rehearsals, 'GET');
+        if (discoveryAccess.mapped && availability) endpoints.set(RehearsalRoutes.availabilityModel, 'GET');
+        if (Switching.isOffered(options.switching)) endpoints.set(RehearsalRoutes.selectable, 'GET');
+        const reserved = new Set([...endpoints.keys(), '/.cratis/me', ...Object.values(RehearsalRoutes)]);
         if (!discoveryAccess.mapped) for (const path of ['/.cratis/commands', '/.cratis/queries',
             '/.cratis/identity-details/schema', '/.cratis/users', '/.cratis/tenants', '/.cratis/context', '/openapi.json']) endpoints.delete(path);
         if (options.introspection?.enabled === false) for (const path of ['/.cratis/commands', '/.cratis/queries', '/openapi.json'])

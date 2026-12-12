@@ -101,6 +101,7 @@ export class ServiceScope {
             correlationId: identity.correlationId,
             principal: identity.principal,
             tenantId: identity.tenantId,
+            rehearsal: identity.rehearsal,
             connectionId: identity.connectionId,
             remoteAddress: identity.remoteAddress,
             signal: identity.signal,

@@ -150,16 +150,20 @@ test('published .NET and built TypeScript HTTP contract', async t => {
 
         const identity = { id: 'fixture-user', name: 'fixture-user', isAuthenticated: true, isAuthorized: true,
             roles: ['Admin'], details: { greeting: 'Hello fixture-user' } };
-        await parity('authenticated identity returns verified principal details', 'GET', '/.cratis/me', undefined,
-            { status: 200, body: identity }, { 'X-Fixture-Role': 'Admin' });
+        // The pinned .NET host predates rehearsals; TypeScript also reports the current rehearsal and what the caller can switch.
+        const typescriptIdentity = { ...identity, rehearsal: null,
+            switching: { tenant: 'fixed', rehearsal: 'fixed', user: 'fixed', overrides: 'none' } };
+        await divergence('authenticated identity returns verified principal details, and in TypeScript the rehearsal and switching',
+            'GET', '/.cratis/me', undefined, { status: 200, body: identity }, { status: 200, body: typescriptIdentity },
+            { 'X-Fixture-Role': 'Admin' });
         await t.test('authenticated identity issues a display-only cookie matching its response', async () => {
             const [net, ts] = await send('GET', '/.cratis/me', undefined, { 'X-Fixture-Role': 'Admin' });
-            for (const [label, actual] of [['.NET', net], ['TypeScript', ts]]) {
+            for (const [label, actual, expected] of [['.NET', net, identity], ['TypeScript', ts, typescriptIdentity]]) {
                 assert.equal(actual.status, 200, label);
-                assert.deepEqual(actual.body, identity, label);
+                assert.deepEqual(actual.body, expected, label);
                 assert.match(actual.headers['set-cookie'], /^\.cratis-identity=[^;]+;\s*path=\/;\s*samesite=lax$/i, label);
                 const encoded = actual.headers['set-cookie'].split(';')[0].slice('.cratis-identity='.length);
-                assert.deepEqual(JSON.parse(Buffer.from(decodeURIComponent(encoded), 'base64').toString()), identity, label);
+                assert.deepEqual(JSON.parse(Buffer.from(decodeURIComponent(encoded), 'base64').toString()), expected, label);
             }
         });
         for (const [role, status, expected] of [['Reader', 403, { error: 'Forbidden' }], [undefined, 401, { error: 'Unauthorized' }]]) {

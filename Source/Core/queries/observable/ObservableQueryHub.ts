@@ -16,6 +16,7 @@ import { HubConnection } from './HubConnection.js';
 import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { parseHubRequest } from './parseHubRequest.js';
 import { resolveConnectionContext } from './resolveConnectionContext.js';
+import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 import { correlation } from '../../execution/correlation.js';
 import { SseHubTransport } from './SseHubTransport.js';
@@ -77,6 +78,10 @@ export class ObservableQueryHub {
             await connection.connect();
             for await (const raw of output) await connection.accept(raw);
         } catch (error) {
+            if (error instanceof RehearsalNotAllowed) {
+                output.close(1008, 'Forbidden');
+                return;
+            }
             await this.server.options.logger?.(error, correlationId);
         } finally {
             if (connection) await connection.close();
@@ -145,6 +150,7 @@ export class ObservableQueryHub {
             }).catch(() => output.close());
             return new Response(output.body, { status: 200, headers });
         } catch (error) {
+            if (error instanceof RehearsalNotAllowed) return new Response(null, { status: 403 });
             await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }
@@ -181,6 +187,7 @@ export class ObservableQueryHub {
                 : outcome === HubSubscriptionOutcome.Limited ? 503 : 200 });
         } catch (error) {
             if (error instanceof BadRequest) return new Response(null, { status: 400 });
+            if (error instanceof RehearsalNotAllowed) return new Response(null, { status: 403 });
             await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }
@@ -188,7 +195,7 @@ export class ObservableQueryHub {
 
     private sameCaller(connection: HubConnection, caller: ExecutionContext): boolean {
         const owner = connection.context;
-        if (owner.tenantId !== caller.tenantId) return false;
+        if (owner.tenantId !== caller.tenantId || owner.rehearsal?.rehearsal?.name !== caller.rehearsal?.rehearsal?.name) return false;
         const ownerAuthenticated = owner.principal?.isAuthenticated === true;
         if (ownerAuthenticated !== (caller.principal?.isAuthenticated === true)) return false;
         if (ownerAuthenticated) return !!caller.principal?.id && owner.principal?.id === caller.principal.id;

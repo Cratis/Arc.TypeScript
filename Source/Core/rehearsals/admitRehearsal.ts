@@ -1,0 +1,75 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { trace } from '@opentelemetry/api';
+import type { ArcOptions } from '../ArcOptions.js';
+import type { Audit } from '../auditing/Audit.js';
+import { AuditAction } from '../auditing/AuditAction.js';
+import { AuditTelemetry } from '../auditing/AuditTelemetry.js';
+import { auditSubjectOf, recordAudit } from '../auditing/recordAudit.js';
+import { decodeAvailabilityOverrides } from '../availability/AvailabilityOverrideEncoding.js';
+import type { AvailabilityOverrideManifest } from '../availability/AvailabilityOverrideManifest.js';
+import { isEmptyAvailabilityOverrides, noAvailabilityOverrides, permittedAvailabilityOverrides, type AvailabilityOverrides } from '../availability/AvailabilityOverrides.js';
+import type { ExecutionContext } from '../execution/ExecutionContext.js';
+import type { Switching } from '../switching/Switching.js';
+import { isElevatedRehearsalContext, type RehearsalContext } from './RehearsalContext.js';
+import type { AcceptedRehearsal } from './RehearsalResolution.js';
+import { RehearsalNotAllowed } from './RehearsalNotAllowed.js';
+import { RehearsalTrust } from './RehearsalTrust.js';
+
+/** What admitting a request into its rehearsal needs from the server. */
+export interface RehearsalAdmissionHost {
+    readonly options: Pick<ArcOptions, 'logger'>;
+    readonly switching: Switching;
+    readonly audit: Audit;
+    /** The entries overrides are decoded against; undefined when the server does not use availability. */
+    overrideManifest(): Promise<AvailabilityOverrideManifest | undefined>;
+}
+
+async function report(host: RehearsalAdmissionHost, message: string, correlationId: string): Promise<void> {
+    try { await host.options.logger?.(new Error(message), correlationId); }
+    catch { /* A failing logger never changes the admission. */ }
+}
+
+async function decode(host: RehearsalAdmissionHost, resolution: AcceptedRehearsal, correlationId: string): Promise<AvailabilityOverrides> {
+    if (resolution.overrides === undefined) return noAvailabilityOverrides;
+    const manifest = await host.overrideManifest();
+    const decoded = manifest === undefined ? { failure: 'the host does not use availability' } : decodeAvailabilityOverrides(resolution.overrides, manifest);
+    if ('failure' in decoded) {
+        await report(host, `The availability overrides of a request could not be applied and were dropped: ${decoded.failure}`, correlationId);
+        return noAvailabilityOverrides;
+    }
+    return permittedAvailabilityOverrides(decoded.overrides, resolution.overridePermission);
+}
+
+async function audit(host: RehearsalAdmissionHost, admitted: RehearsalContext, context: ExecutionContext): Promise<void> {
+    const subject = auditSubjectOf(context.principal);
+    const rehearsal = admitted.rehearsal?.name;
+    if (rehearsal !== undefined && admitted.trust !== RehearsalTrust.Default)
+        await recordAudit(host.audit, { action: AuditAction.NonDefaultContextAccepted, subject, tenant: context.tenantId, rehearsal,
+            detail: admitted.trust }, host.options, context.correlationId);
+    if (!isEmptyAvailabilityOverrides(admitted.overrides))
+        await recordAudit(host.audit, { action: AuditAction.AvailabilityOverridesUsed, subject, tenant: context.tenantId, rehearsal,
+            detail: admitted.overridePermission }, host.options, context.correlationId);
+}
+
+/**
+ * Admit an authenticated request into its rehearsal context: resolve it under the trust rules, decode the overrides the
+ * caller may apply, tag the active span and audit what is not the default. HTTP requests, WebSocket upgrades and
+ * server-sent event streams are admitted the same way.
+ * @throws {@link RehearsalNotAllowed} when the request asks for a rehearsal it may not run in.
+ */
+export async function admitRehearsal(host: RehearsalAdmissionHost, request: Request, context: ExecutionContext): Promise<RehearsalContext> {
+    const resolution = await host.switching.resolve(request.headers, context.principal);
+    if (!resolution.accepted) {
+        await report(host, `A request asked for a rehearsal it may not run in and was refused: ${resolution.refusal}`, context.correlationId);
+        throw new RehearsalNotAllowed(resolution.refusal);
+    }
+    const admitted: RehearsalContext = Object.freeze({ rehearsal: resolution.rehearsal, overrides: await decode(host, resolution, context.correlationId),
+        overridePermission: resolution.overridePermission, trust: resolution.trust });
+    const span = trace.getActiveSpan();
+    if (context.tenantId !== undefined) span?.setAttribute(AuditTelemetry.tenant, context.tenantId);
+    if (admitted.rehearsal !== undefined) span?.setAttribute(AuditTelemetry.rehearsal, admitted.rehearsal.name);
+    span?.setAttribute(AuditTelemetry.selectionElevated, isElevatedRehearsalContext(admitted));
+    await audit(host, admitted, context);
+    return admitted;
+}

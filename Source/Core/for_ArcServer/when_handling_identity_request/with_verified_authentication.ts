@@ -32,7 +32,8 @@ describe('when handling an identity request with verified authentication', () =>
     it('should return the verified identity and UTF-8 details', () => {
         authorized.status.should.equal(200);
         authorized.value!.should.deep.equal({ id: 'ada', name: 'Åda 🌿', isAuthenticated: true, isAuthorized: true,
-            roles: ['Reader'], details: { greeting: 'こんにちは 🌿' } });
+            roles: ['Reader'], details: { greeting: 'こんにちは 🌿' }, rehearsal: null,
+            switching: { tenant: 'fixed', rehearsal: 'fixed', user: 'fixed', overrides: 'none' } });
     });
     it('should issue a readable bounded display cookie matching the response', () => {
         authorized.cookie.should.contain('Path=/; SameSite=Lax');

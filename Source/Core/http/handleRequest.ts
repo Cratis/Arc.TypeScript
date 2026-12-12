@@ -29,6 +29,13 @@ import { EndpointResponse } from './EndpointResponse.js';
 import { handleIntrospection } from './handleIntrospection.js';
 import { handleIdentity, handleDiscovery } from './handleIdentity.js';
 import { handleOperation } from './handleOperation.js';
+import { handleRehearsalDiscovery, handleSelectableRehearsals } from './handleRehearsals.js';
+import { admitRehearsal } from '../rehearsals/admitRehearsal.js';
+import { RehearsalHeaders } from '../rehearsals/RehearsalHeaders.js';
+import { RehearsalNotAllowed } from '../rehearsals/RehearsalNotAllowed.js';
+import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
+import { AuditTelemetry } from '../auditing/AuditTelemetry.js';
+import { trace } from '@opentelemetry/api';
 
 /** Bind HTTP handling to the server's execution scopes and observable sessions. */
 export interface RequestBindings {
@@ -72,11 +79,14 @@ async function executeRequest({ server, bindings, request, native, path, operati
     const introspection = !operation;
     if (introspection && request.method !== 'GET') return response.methodNotAllowed('GET');
     const isIdentity = path === '/.cratis/me';
-    const isDiscovery = introspection && !isIdentity;
-    const isProviderDiscovery = path === '/.cratis/users' || path === '/.cratis/tenants' || path === '/.cratis/context';
+    const isSelection = path === RehearsalRoutes.selectable;
+    const isDiscovery = introspection && !isIdentity && !isSelection;
+    const isRehearsalDiscovery = path === RehearsalRoutes.rehearsals || path === RehearsalRoutes.availabilityModel;
+    const isProviderDiscovery = isRehearsalDiscovery || path === '/.cratis/users' || path === '/.cratis/tenants' || path === '/.cratis/context';
     const discoveryAccess = server.discoveryAccess;
     if (isDiscovery) response.headers.set('cache-control', 'no-store');
-    if (isDiscovery && !discoveryAccess.requireAuthentication && !isProviderDiscovery)
+    // A request asking for a rehearsal is always admitted first, so one it may not use is refused, never ignored.
+    if (isDiscovery && !discoveryAccess.requireAuthentication && !isProviderDiscovery && !request.headers.has(RehearsalHeaders.rehearsal))
         return handleIntrospection(server, bindings, path, response);
     const allowed = server.endpoints.get(path)!;
     const methodAllowed = operation?.kind === 'command' ? request.method === 'POST' :
@@ -114,14 +124,19 @@ async function executeRequest({ server, bindings, request, native, path, operati
             if (discoveryAccess.roles.length && !discoveryAccess.roles.some(role => authentication.principal!.roles.includes(role)))
                 return response.send({ error: 'Forbidden' }, 403);
         }
+        if (isSelection && !authentication.principal?.isAuthenticated) return response.send({ error: 'Unauthorized' }, 401);
+        const rehearsal = await admitRehearsal(server, request, { ...context, principal: authentication.principal });
         if (isDiscovery && !isProviderDiscovery) return handleIntrospection(server, bindings, path, response);
         if (isIdentity && !authentication.principal) return response.send({ error: 'Unauthorized' }, 401);
         const tenant = await resolveTenant(server.options, request, authentication.principal, trustedNative);
+        if (tenant !== undefined) trace.getActiveSpan()?.setAttribute(AuditTelemetry.tenant, tenant);
         context = Object.freeze({ ...context, principal: authentication.principal, tenantId: tenant,
-            remoteAddress: trustedNative?.remoteAddress });
+            remoteAddress: trustedNative?.remoteAddress, rehearsal });
         return await requestContext.run(context, async () => {
             try {
                 if (isIdentity) return await handleIdentity(server, bindings, context, authentication.principal!, trustedNative, response);
+                if (isSelection) return await handleSelectableRehearsals(server, request, context, response);
+                if (isRehearsalDiscovery) return await handleRehearsalDiscovery(server, path, context, response);
                 if (isDiscovery) return await handleDiscovery(server, bindings, path, context, response);
                 if (!operation) return null;
                 return await handleOperation(server, bindings, operation, request, context, response, logFailure, serverFailure);
@@ -134,6 +149,11 @@ async function executeRequest({ server, bindings, request, native, path, operati
             }
         });
     } catch (error) {
+        if (error instanceof RehearsalNotAllowed) {
+            if (!operation) return response.send({ error: 'Forbidden' }, 403);
+            return response.send(operation.kind === 'command' ? commandResult(context, { isAuthorized: false })
+                : queryResult(context, { isAuthorized: false }), 403);
+        }
         if (error instanceof TenantRequestError) {
             if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : 'Invalid tenant request' }, error.status);
             return response.send(operation.kind === 'command'

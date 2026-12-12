@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { ArcOptions } from '../ArcOptions.js';
 import type { DiscoveryAccess } from './DiscoveryAccess.js';
+import { isDevelopmentEnvironment } from '../execution/isDevelopmentEnvironment.js';
 
 /** Resolve and validate exposure once per server, never once per endpoint or request. */
 export function resolveDiscoveryAccess(options: ArcOptions): DiscoveryAccess {
@@ -15,9 +16,7 @@ export function resolveDiscoveryAccess(options: ArcOptions): DiscoveryAccess {
         configuration.requireAuthentication === false || configuration.roles.split(',').some(role => !role.trim())))
         throw new Error('Cratis:Arc:Introspection:Roles cannot be combined with RequireAuthentication=false and must be a comma-separated list of nonempty roles.');
     const roles = Object.freeze(configuration?.roles?.split(',').map(role => role.trim()) ?? []);
-    const environment = options.environmentName ?? (typeof process === 'undefined' ? undefined :
-        process.env.DOTNET_ENVIRONMENT ?? process.env.ASPNETCORE_ENVIRONMENT ?? process.env.NODE_ENV);
-    const development = environment?.toLowerCase() === 'development';
+    const development = isDevelopmentEnvironment(options);
     const requireAuthentication = roles.length > 0 || (configuration?.requireAuthentication ?? !development);
     const canAuthenticate = options.nativePrincipal === true || (options.authentication?.length ?? 0) > 0;
     const mapped = !requireAuthentication || canAuthenticate;

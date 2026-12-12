@@ -20,7 +20,8 @@ describe('when using forwarded identity headers with forged reserved claims', gi
     it('should accept the principal forwarded by the trusted ingress', () => { identity.status.should.equal(200); });
     it('should return the forwarded identifier and payload display name', () => {
         body!.should.deep.equal({ id: 'forwarded-alice', name: 'Alice', roles: ['Reader', 'Reports.Read'],
-            isAuthenticated: true, isAuthorized: true, details: { greeting: 'Hello Alice' } });
+            isAuthenticated: true, isAuthorized: true, details: { greeting: 'Hello Alice' }, rehearsal: null,
+            switching: { tenant: 'fixed', rehearsal: 'fixed', user: 'fixed', overrides: 'none' } });
     });
     it('should authorize a forwarded Microsoft role claim', () => { role.status.should.equal(200); });
     it('should overwrite the reserved subject with the forwarded identifier', () => { claims.sub!.should.equal('forwarded-alice'); });

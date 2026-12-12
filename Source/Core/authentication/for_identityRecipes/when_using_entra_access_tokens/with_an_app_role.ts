@@ -20,7 +20,8 @@ describe('when using an Entra access token with an app role', given(an_entra_rec
     it('should accept the signed API access token', () => { identity.status.should.equal(200); });
     it('should return the verified subject and enriched identity', () => {
         body!.should.deep.equal({ id: 'pairwise-alice', name: 'Alice', roles: ['Reports.Read'],
-            isAuthenticated: true, isAuthorized: true, details: { greeting: 'Hello Alice' } });
+            isAuthenticated: true, isAuthorized: true, details: { greeting: 'Hello Alice' }, rehearsal: null,
+            switching: { tenant: 'fixed', rehearsal: 'fixed', user: 'fixed', overrides: 'none' } });
     });
     it('should authorize the matching app role', () => { role.status.should.equal(200); });
     it('should not turn an app role into a delegated scope', () => { scope.status.should.equal(403); });

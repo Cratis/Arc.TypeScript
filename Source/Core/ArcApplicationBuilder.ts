@@ -34,6 +34,7 @@ import type { CommandExecutionScope } from './commands/CommandExecutionScope.js'
 import type { AuthorizationPolicyRegistration } from './authorization/AuthorizationPolicy.js';
 import type { PolicyClass } from './PolicyClass.js';
 import { isIdentityDetailsProvider } from './identity/discoverIdentityDetails.js';
+import type { RehearsalDeclaration } from './rehearsals/RehearsalDefinition.js';
 
 const isPolicyClass = (policy: AuthorizationPolicyRegistration): policy is AuthorizationPolicyRegistration & PolicyClass =>
     Boolean(policy.prototype) && typeof policy.prototype.authorize === 'function';
@@ -69,7 +70,18 @@ export class ArcApplicationBuilder {
     readonly #policies = new Map<string, AuthorizationPolicyRegistration>();
     readonly #identityProviders: ClassType[] = [];
     readonly #catalogs = new MessageCatalogs();
+    readonly #rehearsals: RehearsalDeclaration[] = [];
     #built = false;
+
+    /**
+     * Declare a rehearsal: a stage inside the production deployment that an authorized request can run in, with its own
+     * configuration and an availability preset applied on top of production's. Names are checked when the application is built.
+     */
+    addRehearsal(name: string, preset: Omit<RehearsalDeclaration, 'name'> = {}): this {
+        if (this.#built) throw new Error('Declare rehearsals before building');
+        this.#rehearsals.push({ ...preset, name });
+        return this;
+    }
 
     /** Copy and register application message translations before building the host. */
     addCatalog(catalog: MessageCatalog): this {
@@ -257,7 +269,8 @@ export class ArcApplicationBuilder {
     private async buildRegistered(): Promise<FetchArcApplication> {
         if (this.#built) throw new Error('Arc application builder can be built only once');
         this.#built = true;
-        return buildRegistered({ options: this.options, services: this.services, artifacts: this.#artifacts,
+        const options = this.#rehearsals.length ? { ...this.options, rehearsals: [...this.options.rehearsals ?? [], ...this.#rehearsals] } : this.options;
+        return buildRegistered({ options, services: this.services, artifacts: this.#artifacts,
             authorizationCommandFilters: this.#authorizationCommandFilters, commandPipelineFilters: this.#commandPipelineFilters,
             authorizationQueryFilters: this.#authorizationQueryFilters, queryPipelineFilters: this.#queryPipelineFilters,
             responseHandlers: this.#responseHandlers, valueProviders: this.#valueProviders, keyResolvers: this.#keyResolvers,
