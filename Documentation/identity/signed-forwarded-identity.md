@@ -51,6 +51,10 @@ A Fetch `Headers` joins the values of a repeated header with a comma and a space
 
 The principal is built as for the unsigned handler: the id is the forwarded subject, the name is `userDetails`, and the roles are `userRoles` plus the role claims.
 
+## On-behalf forwards
+
+A signed request carrying `x-cratis-on-behalf-actor` and `x-cratis-on-behalf-assertion` is authenticated only when the signature checks out **and** the forward passes [on-behalf verification](acting-on-behalf-of.md), configured with `onBehalfOf`. Without `onBehalfOf`, or with any other `x-cratis-on-behalf*` header, it is rejected. An on-behalf session runs only in the rehearsal a version 3 proof carries.
+
 ## Rehearsals behind AuthProxy
 
 | The request | Result |
@@ -63,7 +67,6 @@ A proof naming a rehearsal the application does not declare is refused as `undec
 
 ## Limits
 
-- On-behalf forwarding is not verified. A signed request carrying an `x-cratis-on-behalf*` header is rejected.
 - Replay memory is per process. Replicas and restarts do not share it.
 - The client certificate admission and the ES256 version 2 contract of Arc on .NET are not implemented.
 - The signature attests identity and its bindings, not tenant membership, request-body integrity or authorization. Keep TLS between AuthProxy and Arc and restrict who can reach the backend.

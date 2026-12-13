@@ -124,16 +124,37 @@ With [`withChronicle`](chronicle/index.md), work in a rehearsal keeps its data a
 - **Reactors.** A reactor or reducer delivery, and the commands a reactor returns, run in the rehearsal their events were appended in, for the tenant of the production namespace. `currentRehearsal()` gives the rehearsal, so they resolve its configuration. A rehearsal the application no longer declares still runs as a rehearsal, with production's configuration. Startup opens each declared rehearsal's event store in the default namespace so its reactors run; another namespace's start on its first use.
 - **Audit.** Every audited action is also appended to the event log of the tenant's production namespace, with the event types of Arc on .NET (`RehearsalSelectionConfirmed`, `RehearsalSelectionRefused`, `RehearsalRevalidationRefused`, `NonDefaultContextAccepted`, `AvailabilityOverridesUsed`) and the caller as event source, so the trail survives the rehearsal being reset or merged. A failed append is passed to the `logger` and never fails the request.
 
-Read models come from Chronicle's physical naming. Chronicle keeps the rehearsal `Staging`'s read models next to production's, in `{collection}~staging` of the read-model database, and what the rehearsal removed as tombstones in the rehearsal's own event store database, `{database}+es+{namespace}~staging`, collection `branch-tombstones`. A `MongoCollection` from [`withMongoDB`](mongodb/index.md), and `MongoReadModels`, read in a rehearsal by one aggregation: production's documents less those the rehearsal removed, unioned with the rehearsal's, keeping the rehearsal's version of each, then the query's filter, sort, skip and limit. Observations also watch the rehearsal's collection and its tombstones.
+Read models come from Chronicle's physical naming. Chronicle keeps the rehearsal `Staging`'s read models next to production's, in `{collection}~staging` of the read-model database, and what the rehearsal removed as tombstones in the rehearsal's own event store database, `{database}+es+{namespace}~staging`, collection `branch-tombstones`. A `MongoCollection` from [`withMongoDB`](mongodb/index.md), and `MongoReadModels`, read in a rehearsal by one aggregation: production's documents less those the rehearsal removed, unioned with the rehearsal's, keeping the rehearsal's version of each, then the query's filter, sort, skip and limit. Observations, `MongoDBWatcher` joins included, also watch the rehearsal's collection and its tombstones, so a removal recorded only in the tombstones re-reads.
 
 The tombstones database is `{database}+es+{namespace}` by default. With `databaseNameResolver`, or with `MongoReadModels`, give `eventStoreDatabaseNameResolver`; a read in a rehearsal without either fails rather than show what the rehearsal removed. Production reads are unchanged.
 
+[Drizzle read models](sql/index.md) read a PostgreSQL or SQLite table in a rehearsal through a derived table that takes the table's name: the rehearsal's rows from `{table}~staging`, then production's rows the rehearsal has no row for and did not remove (`UNION ALL ... NOT EXISTS`), so the query's own filter, sort, paging and count apply unchanged. What the rehearsal removed is in `BranchTombstones` of its event store database, which `withDrizzle`'s `tombstonesDatabase` opens; a row with a composite key is matched on Chronicle's `__compositeKey` encoding. Until Chronicle has created the rehearsal's table or tombstones, the read uses what exists. A table name too long for the database is shortened as Chronicle shortens it, `{clipped}~{hash}~{suffix}`.
+
 Limits:
 
-- Branches are not implemented: there is no branch API, and no overlay for a branch or its fork point.
-- The Drizzle SQL integration reads production in a rehearsal. Overlaying a Drizzle query needs a per-request table substitution and a tombstone read from another database, which it does not have.
-- `MongoDBWatcher` joins re-read on changes to production's and the rehearsal's collections, not on a removal recorded only in the tombstones.
+- Only the queries of `DrizzleReadModels` read through the overlay. SQL the application writes, and a query it builds on the database it injects, read the tables they name, as raw SQL does with Arc on .NET. A Drizzle table in a named schema cannot be overlaid: its queries name the schema, which a derived table cannot have, so such a read fails while a rehearsal has data for it.
+- Without `tombstonesDatabase`, a Drizzle read in a rehearsal shows the production rows the rehearsal removed.
 - Commands that read read models through Chronicle's own `readModels` API read what the Chronicle client returns for the rehearsal's event store.
+
+## Branches
+
+A branch is a short-lived line of work forked from production or from a rehearsal, such as a simulation: its events and read models are its own until it is merged into its origin or discarded. `ChronicleBranches`, resolved from the scope, is the equivalent of `IBranches` on .NET:
+
+```ts
+import { ChronicleBranches } from '@cratis/arc.chronicle';
+import { BranchLease } from '@cratis/chronicle/branches';
+
+const branches = await scope.resolve(ChronicleBranches);
+const branch = await branches.start('Simulation', simulationId, new BranchLease(4 * 60 * 60 * 1000, 24 * 60 * 60 * 1000), { tags: ['pricing'] });
+await branches.enter(branch, () => server.executeCommand('ChangePrice', { product, price }, context));
+await branch.merge();
+```
+
+- **Start.** The application supplies the branch's id and its lease (how long it lives, and the grace period after); there is no default lease. Tags are optional. The branch is started in the tenant's production namespace, where Chronicle keeps its catalog. Work running in a rehearsal starts a branch of that rehearsal, which sees the rehearsal and merges into it.
+- **No branch in a branch.** Work running in a branch cannot start another one; `start` throws `BranchCannotStartInABranch`.
+- **Get, renew, discard and merge.** `get(name, id)` and `getOpen(name)` find branches; the branch itself renews its lease, discards it or merges it into its origin. A branch of a rehearsal merges only when the rehearsal was registered with `chronicle: { allowMerge: true }`.
+- **Callers never select a branch.** Arc never reads `x-cratis-branch`. Application code enters a branch with `branches.enter(branch, work)`: the commands the work runs append to the branch, and its read models read the branch over its origin. A branch of production reads production as it was at the fork point (rows Chronicle stamped with a later `__lastHandledEventSequenceNumber` are left out); a branch of a rehearsal reads the rehearsal as it is now. A branch of another tenant cannot be entered.
+- **Where the data is.** The read models of a branch are `{name}~{branch}` next to production's, `{name}~{rehearsal}~{branch}` for a branch of a rehearsal, where `{branch}` is ten characters of base32 derived from its id (`branchSuffixFor`). What it removed is in `branch-tombstones~{branch}` (MongoDB) or `BranchTombstones~{branch}` (SQL) of its origin's event store database. `MongoCollection`, `MongoReadModels` and `DrizzleReadModels` read through it. To read another overlay without entering a branch, run the work in `enterReadModelOverlay(overlay, work)` from `@cratis/arc.core`.
 
 ## Configuration per rehearsal
 
