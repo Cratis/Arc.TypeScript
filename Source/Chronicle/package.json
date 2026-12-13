@@ -37,8 +37,8 @@
   "peerDependencies": {
     "@cratis/arc.core": "^1.0.0",
     "@cratis/arc.testing": "^1.0.0",
-    "@cratis/chronicle": "^6.29.0",
-    "@cratis/fundamentals": "^7.19.6",
+    "@cratis/chronicle": "^6.83.0",
+    "@cratis/fundamentals": "^7.24.1",
     "rxjs": "^7.8.2",
     "zod": "^4.1.0"
   },
@@ -51,8 +51,8 @@
     "@cratis/arc.core": "workspace:^",
     "@cratis/arc.mongodb": "workspace:^",
     "@cratis/arc.testing": "workspace:^",
-    "@cratis/chronicle": "6.49.0",
-    "@cratis/fundamentals": "7.22.0",
+    "@cratis/chronicle": "6.83.0",
+    "@cratis/fundamentals": "7.38.0",
     "@opentelemetry/api": "^1.9.0",
     "mongodb": "^6.21.0",
     "rxjs": "^7.8.2",

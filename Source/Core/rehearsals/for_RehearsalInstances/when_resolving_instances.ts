@@ -5,6 +5,7 @@ import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import { requestContext } from '../../execution/RequestContextStore.js';
 import { productionRehearsalContext } from '../RehearsalContext.js';
 import { RehearsalInstances } from '../RehearsalInstances.js';
+import { Rehearsals } from '../Rehearsals.js';
 import { Severity } from '../../validation/Severity.js';
 
 should();
@@ -18,7 +19,7 @@ describe('when resolving instances per rehearsal', () => {
             [Symbol.dispose]() { disposed.push(rehearsal ?? 'production'); } }));
         const context: ExecutionContext = { correlationId: 'c', principal: undefined, tenantId: undefined, signal: new AbortController().signal,
             allowedSeverity: Severity.Warning, rehearsal: { ...productionRehearsalContext,
-                rehearsal: { name: 'Staging', description: '', grants: [], suspends: [] } } };
+                rehearsal: new Rehearsals([{ name: 'Staging' }]).get('Staging') } };
         current = requestContext.run(context, () => instances.current.rehearsal);
         instances.for('STAGING');
         instances.for();

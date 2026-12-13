@@ -1,16 +1,18 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import type { Principal } from '../identity/Principal.js';
+import type { RehearsalAccess } from '../rehearsals/RehearsalAccess.js';
 import type { RehearsalDefinition } from '../rehearsals/RehearsalDefinition.js';
 import type { AvailabilityOverridePermission } from './AvailabilityOverridePermission.js';
+import type { SwitchingCaller } from './SwitchingCaller.js';
 
 /**
- * Decides, per caller, which rehearsals it may select and how far it may override availability. It is asked on every
- * host that is not running in Development. The application lock (`allowRehearsalSwitching`) is checked before it.
+ * Decides, per caller, whether it may select a rehearsal and how far it may override availability inside it. It is asked
+ * on every host that is not running in Development, after the application lock (`allowRehearsalSwitching`). The default
+ * evaluates the gates the rehearsal declares: `availableFor`, `authorize` and `overrides`.
  */
 export interface SwitchingPolicy {
-    /** Whether the caller may run requests in the rehearsal. */
-    canSelectRehearsal(principal: Principal | undefined, rehearsal: RehearsalDefinition): boolean | Promise<boolean>;
-    /** How far the caller's availability overrides may change availability. */
-    overridePermissionFor(principal: Principal | undefined): AvailabilityOverridePermission | Promise<AvailabilityOverridePermission>;
+    /** Whether the caller may select the rehearsal, and who to ask when not. */
+    accessTo(caller: SwitchingCaller, rehearsal: RehearsalDefinition): RehearsalAccess | Promise<RehearsalAccess>;
+    /** How far the caller may override availability inside a rehearsal it may select. Production has no overrides outside Development. */
+    overridePermissionFor(caller: SwitchingCaller, rehearsal: RehearsalDefinition): AvailabilityOverridePermission | Promise<AvailabilityOverridePermission>;
 }

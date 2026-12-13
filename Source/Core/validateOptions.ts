@@ -8,6 +8,7 @@ import { objectSchema } from './reflection/wireSchema.js';
 import { ObservableLimits } from './queries/observable/ObservableLimits.js';
 import type { ObservableQueryOptions } from './queries/ObservableQueryOptions.js';
 import { validateTenancy } from './tenancy/validateTenancy.js';
+import { signedForwardedIdentity } from './authentication/forwardedIdentity/signedForwardedIdentity.js';
 
 function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): void {
     if (origins !== undefined && !Array.isArray(origins) && typeof origins !== 'function')
@@ -21,15 +22,27 @@ function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): voi
     })) throw new Error('Invalid allowed Origin');
 }
 
+/** Put the signed forwarded identity verifier first, so a forwarded credential is authenticated by its signature or not at all. */
+function withForwardedIdentity(options: ArcOptions): ArcOptions {
+    if (options.forwardedIdentity?.enabled !== true) return options;
+    const report = (reason: string): void => {
+        try { options.logger?.(new Error(`A forwarded identity credential was rejected: ${reason}`), ''); }
+        catch { /* A failing logger never changes authentication. */ }
+    };
+    const verifier = signedForwardedIdentity(options.forwardedIdentity, { tenantHeader: options.tenancy?.httpHeader, report });
+    return { ...options, authentication: [verifier, ...options.authentication ?? []] };
+}
+
 /** Validate input-independent server settings and normalize an identity provider schema. */
 export function validateOptions(options: ArcOptions): {
     options: ArcOptions; identitySchema: Record<string, unknown> | undefined; observableLimits: ObservableLimits
 } {
     const detailsSchema = options.identityDetails?.schema ?? (options.identityDetails?.detailsType
         ? objectSchema(options.identityDetails.detailsType) : undefined);
-    const normalized = detailsSchema && options.identityDetails ? {
+    const withDetails = detailsSchema && options.identityDetails ? {
         ...options, identityDetails: { ...options.identityDetails, schema: detailsSchema }
     } : options;
+    const normalized = withForwardedIdentity(withDetails);
     if (options.correlationId?.httpHeader !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(options.correlationId.httpHeader))
         throw new Error('Invalid correlation header');
     if (options.commandCompensationTimeoutMs !== undefined &&
@@ -37,7 +50,7 @@ export function validateOptions(options: ArcOptions): {
             options.commandCompensationTimeoutMs > 4_294_967_294))
         throw new Error('Compensation timeout must be positive and at most 4294967294 milliseconds');
     validateTenancy(options.tenancy);
-    if (options.nativePrincipal && options.authentication?.length)
+    if (options.nativePrincipal && (options.authentication?.length || options.forwardedIdentity?.enabled === true))
         throw new Error('Native principal and Arc authentication handlers cannot be combined');
     if (options.identityDetails && (!(detailsSchema instanceof z.ZodType) || typeof options.identityDetails.provide !== 'function'))
         throw new Error('Identity details require a provider schema');

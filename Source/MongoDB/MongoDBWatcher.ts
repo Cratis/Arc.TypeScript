@@ -34,7 +34,7 @@ export class MongoDBWatcher {
         this.assertCollection(collection);
         return new Observable(subscriber => {
             void this.listen(change => {
-                if (collectionName(change) === collection.native.collectionName) subscriber.next(change);
+                if (collection.watchedCollectionNames.includes(collectionName(change) ?? '')) subscriber.next(change);
             }, error => subscriber.error(error)).then(release => {
                 if (subscriber.closed) release();
                 else subscriber.add(release);
@@ -46,7 +46,8 @@ export class MongoDBWatcher {
     select<R>(collections: readonly MongoCollection<object>[], filters: readonly Filter<Document>[],
         selector: (...documents: object[][]) => R): Observable<R> {
         collections.forEach(collection => this.assertCollection(collection));
-        const names = new Set(collections.map(collection => collection.native.collectionName));
+        // In a rehearsal, a change to production's or the rehearsal's collection re-reads; see the documented tombstone gap.
+        const names = new Set(collections.flatMap(collection => collection.watchedCollectionNames));
         return new Observable(subscriber => {
             let dirty = false;
             let running = false;

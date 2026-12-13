@@ -5,6 +5,7 @@ import type { IntrospectionOptions } from './introspection/IntrospectionOptions.
 import type { GeneratedApiOptions } from './GeneratedApiOptions.js';
 import type { AuthenticationHandler } from './authentication/AuthenticationHandler.js';
 import type { ClaimsTransformation } from './authentication/ClaimsTransformation.js';
+import type { ForwardedIdentityOptions } from './authentication/forwardedIdentity/ForwardedIdentityOptions.js';
 import type { RolesProvider } from './authentication/RolesProvider.js';
 import type { AuthorizationPolicyRegistration } from './authorization/AuthorizationPolicy.js';
 import type { CommandDefinition } from './commands/CommandDefinition.js';
@@ -99,6 +100,11 @@ export interface ArcOptions {
     observableQueries?: readonly ObservableQueryDefinition<z.ZodType, unknown>[];
     /** Ordered Arc authentication handlers. */
     authentication?: readonly AuthenticationHandler[];
+    /**
+     * Verify the identity an ingress such as AuthProxy forwards and signs. When enabled, its verifier runs before the
+     * `authentication` handlers, and behind it a rehearsal or availability overrides are trusted only under a version 3 proof.
+     */
+    forwardedIdentity?: ForwardedIdentityOptions;
     /**
      * Ordered claims transformations run once per request on the authenticated principal, whichever handler (or host,
      * with `nativePrincipal`) authenticated it. Never run for an anonymous caller.

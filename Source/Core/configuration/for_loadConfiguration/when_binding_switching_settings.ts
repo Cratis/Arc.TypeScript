@@ -5,15 +5,17 @@ import type { CratisConfiguration } from '../loadConfiguration.js';
 
 describe('when binding switching settings using .NET configuration paths', () => {
     let settings: CratisConfiguration;
+    let reported: string[];
     beforeEach(() => {
+        reported = [];
         settings = loadConfiguration('/nonexistent/appsettings.json', {
             Cratis__Arc__Switching__AllowTenantSwitching: 'true',
             Cratis__Arc__Switching__AllowRehearsalSwitching: 'True',
             Cratis__Arc__Switching__RehearsalRoles: 'Tester',
-            Cratis__Arc__Switching__OverridePermission: 'Narrow',
-            Cratis__Arc__Switching__OverrideRoles: 'Tester, Operator'
-        });
+            Cratis__Arc__Switching__OverridePermission: 'Narrow'
+        }, error => reported.push((error as Error).message));
     });
-    it('should bind the locks, the roles and the override permission', () => settings.Cratis!.Arc!.switching!.should.deep.equal({
-        allowTenantSwitching: true, allowRehearsalSwitching: true, rehearsalRoles: 'Tester', overridePermission: 'narrow', overrideRoles: 'Tester, Operator' }));
+    it('should bind the locks', () => settings.Cratis!.Arc!.switching!.should.deep.equal({ allowTenantSwitching: true, allowRehearsalSwitching: true }));
+    it('should report the removed role settings as unknown', () => reported.should.deep.equal([
+        'Unknown Cratis configuration key: Cratis:Arc:switching:RehearsalRoles', 'Unknown Cratis configuration key: Cratis:Arc:switching:OverridePermission']));
 });

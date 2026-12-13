@@ -32,6 +32,8 @@ export class ArcApplication extends FetchArcApplication {
             generatedApis: { ...settings.Cratis?.Arc?.generatedApis, ...code.generatedApis },
             query: { ...settings.Cratis?.Arc?.query, ...code.query },
             switching: { ...settings.Cratis?.Arc?.switching, ...code.switching },
+            forwardedIdentity: settings.Cratis?.Arc?.forwardedIdentity || code.forwardedIdentity
+                ? { ...settings.Cratis?.Arc?.forwardedIdentity, ...code.forwardedIdentity } : undefined,
             hosting: { ...settings.Cratis?.Arc?.hosting, ...code.hosting } }, settings);
     }
     #listener?: { server: HttpServer | HttpsServer; close(): Promise<void> };

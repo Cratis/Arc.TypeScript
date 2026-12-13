@@ -10,6 +10,10 @@ import type { Audit } from './auditing/Audit.js';
 import { LoggingAudit } from './auditing/LoggingAudit.js';
 import { Rehearsals } from './rehearsals/Rehearsals.js';
 import { Switching } from './switching/Switching.js';
+import type { SwitchingCaller } from './switching/SwitchingCaller.js';
+import type { RehearsalDefinition } from './rehearsals/RehearsalDefinition.js';
+import { InvalidRehearsal } from './rehearsals/InvalidRehearsal.js';
+import { authorized } from './authorization/authorized.js';
 import { isDevelopmentEnvironment } from './execution/isDevelopmentEnvironment.js';
 import type { CommandResult } from './commands/CommandResult.js';
 import type { ExecutionContext } from './execution/ExecutionContext.js';
@@ -53,6 +57,15 @@ import { observeOperation } from './execution/observeOperation.js';
 import { WellKnownTelemetryNames } from './execution/WellKnownTelemetryNames.js';
 import type { ShutdownTransaction } from './dependencyInjection/ShutdownTransaction.js';
 import { coordinateUpgradedSockets } from './queries/observable/upgradedSockets.js';
+/** The gates rehearsals declare need the policies they name and, for availability gates, availability. */
+function validateRehearsalGates(rehearsals: Rehearsals, options: ArcOptions): void {
+    for (const policy of rehearsals.policies)
+        if (!Object.hasOwn(options.authorizationPolicies ?? {}, policy))
+            throw new InvalidRehearsal(`A rehearsal is authorized by the policy '${policy}', which is not registered in authorizationPolicies.`);
+    if (rehearsals.usesAvailability && !options.availability)
+        throw new InvalidRehearsal('A rehearsal is available for audiences, but the application does not configure availability.');
+}
+
 /** Get the execution context for the current request, if one exists. */
 export function currentContext(): ExecutionContext | undefined { return requestContext.getStore(); }
 enum OperationMode { Execute, Validate }
@@ -107,7 +120,13 @@ export class ArcServer {
         this.#identitySchema = validated.identitySchema;
         this.observableLimits = validated.observableLimits;
         this.discoveryAccess = resolveDiscoveryAccess(this.options);
-        this.switching = new Switching(new Rehearsals(options.rehearsals), options.switching, isDevelopmentEnvironment(options));
+        const rehearsals = new Rehearsals(options.rehearsals);
+        validateRehearsalGates(rehearsals, options);
+        this.switching = new Switching(rehearsals, options.switching, isDevelopmentEnvironment(options),
+            options.forwardedIdentity?.enabled === true, {
+                isAvailableTo: async (caller, gates) => this.#availability?.isAvailableTo({ principal: caller.principal, tenantId: await caller.tenant() }, gates) ?? false,
+                isAuthorizedBy: (caller, policy, rehearsal) => this.#isAuthorizedBy(caller, policy, rehearsal)
+            });
         this.audit = options.audit ?? new LoggingAudit();
         this.#ownsServices = !(options.services instanceof ServiceRegistry);
         this.services = options.services instanceof ServiceRegistry ? options.services : new ServiceRegistry(options.services);
@@ -147,6 +166,21 @@ export class ArcServer {
     runInScope<T>(scope: ServiceScope, callback: () => T | Promise<T>,
         options?: RunInScopeOptions): Promise<T> {
         return runInScope(this.services, this.#generatedMetadata, scope, callback, options);
+    }
+
+    // A rehearsal's policy is evaluated like an operation's: in a service scope, failing closed on any error.
+    async #isAuthorizedBy(caller: SwitchingCaller, policy: string, rehearsal: RehearsalDefinition): Promise<boolean> {
+        try {
+            const context: ExecutionContext = { correlationId: caller.correlationId ?? '', principal: caller.principal, tenantId: await caller.tenant(),
+                signal: new AbortController().signal, allowedSeverity: Severity.Warning };
+            return await runProvider(this.services, this.#generatedMetadata, context, () =>
+                authorized({ policy }, context, this.options.authorizationPolicies ?? {}, { name: rehearsal.name }, rehearsal));
+        } catch (error) {
+            try { await this.options.logger?.(new Error(`The authorization policy '${policy}' of the rehearsal '${rehearsal.name}' could not be evaluated`,
+                { cause: error }), caller.correlationId ?? ''); }
+            catch { /* A failing logger never opens the gate. */ }
+            return false;
+        }
     }
 
     /** Decides what is available to a caller; undefined when the server does not use availability. */

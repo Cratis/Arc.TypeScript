@@ -12,6 +12,7 @@ import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js
 import { utf8Bytes } from './utf8Bytes.js';
 import { sourcesFor } from '../tenancy/sourcesFor.js';
 import { TenantResolverType } from '../tenancy/TenantResolverType.js';
+import { switchingCaller } from '../switching/SwitchingCaller.js';
 
 /** Resolve the current identity and its client cookie in the provider's scope. */
 export async function handleIdentity(server: ArcServer, bindings: RequestBindings, context: ExecutionContext,
@@ -23,7 +24,7 @@ export async function handleIdentity(server: ArcServer, bindings: RequestBinding
         // The current rehearsal and what the caller can switch let the frontend show where it runs and what it may change.
         const identity = { id: principal.id, name: principal.name ?? '', isAuthenticated: true, isAuthorized: true,
             roles: principal.roles, details: parsed, rehearsal: context.rehearsal?.rehearsal?.name ?? null,
-            switching: await server.switching.describe(principal) };
+            switching: await server.switching.describe(switchingCaller(principal, context.tenantId, context.correlationId), context.rehearsal) };
         const serialized = JSON.stringify(identity);
         // atob() in the existing client decodes bytes as Latin-1, not UTF-8.
         const cookieJson = serialized.replace(/[\u007f-\uffff]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);

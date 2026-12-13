@@ -70,17 +70,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@bufbuild/protobuf@npm:^2.14.0":
-  version: 2.15.0
-  resolution: "@bufbuild/protobuf@npm:2.15.0"
-  checksum: 10c0/098f7d942a6b2c3010f4c169df02e3be528477f0774bcfa36aa91561eddc542cba01b72a508c81a335f53bd7bd77683e47b10dc51953ce6f6adf66983c2fc185
-  languageName: node
-  linkType: hard
-
 "@bufbuild/protobuf@npm:^2.16.0":
   version: 2.16.0
   resolution: "@bufbuild/protobuf@npm:2.16.0"
   checksum: 10c0/ba3bc677e801a71d9cf0bdc138174144e493706efec3a47865eb07e956423315a80ff12301f6835d352202ae4d6599f2946a7c67338cf0079ed2a06af1a18097
+  languageName: node
+  linkType: hard
+
+"@bufbuild/protobuf@npm:^2.17.0":
+  version: 2.17.0
+  resolution: "@bufbuild/protobuf@npm:2.17.0"
+  checksum: 10c0/29140e179408e9ed8601843f6c423658bd130e5cc2e4da470b7a305e4500054872f6f5f62884dc8a1652e85beed19bd5ba6d9482c323e773db84a6c26c183957
   languageName: node
   linkType: hard
 
@@ -113,8 +113,8 @@ __metadata:
     "@cratis/arc.core": "workspace:^"
     "@cratis/arc.mongodb": "workspace:^"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/chronicle": "npm:6.49.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/chronicle": "npm:6.83.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@opentelemetry/api": "npm:^1.9.0"
     mongodb: "npm:^6.21.0"
     rxjs: "npm:^7.8.2"
@@ -122,8 +122,8 @@ __metadata:
   peerDependencies:
     "@cratis/arc.core": ^1.0.0
     "@cratis/arc.testing": ^1.0.0
-    "@cratis/chronicle": ^6.29.0
-    "@cratis/fundamentals": ^7.19.6
+    "@cratis/chronicle": ^6.83.0
+    "@cratis/fundamentals": ^7.24.1
     rxjs: ^7.8.2
     zod: ^4.1.0
   peerDependenciesMeta:
@@ -143,7 +143,7 @@ __metadata:
     "@cratis/arc.hono": "workspace:*"
     "@cratis/arc.proxygenerator": "workspace:*"
     "@cratis/arc.react": "npm:22.45.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@hono/node-server": "npm:1.19.17"
     "@types/react": "npm:18.3.28"
     express: "npm:^5.1.0"
@@ -180,7 +180,7 @@ __metadata:
     "@cratis/arc.core": "workspace:^"
     "@cratis/arc.react": "npm:22.45.0"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@types/react": "npm:18.3.28"
     react: "npm:18.3.1"
     reflect-metadata: "npm:0.2.2"
@@ -194,7 +194,7 @@ __metadata:
   resolution: "@cratis/arc.core@workspace:Source/Core"
   dependencies:
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@opentelemetry/api": "npm:^1.9.0"
     jose: "npm:^6.1.0"
     rxjs: "npm:^7.8.2"
@@ -216,7 +216,7 @@ __metadata:
   dependencies:
     "@cratis/arc.core": "workspace:^"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@types/pg": "npm:^8.0.0"
     "@types/sql.js": "npm:^1.4.11"
     drizzle-orm: "npm:^0.45.0"
@@ -287,7 +287,7 @@ __metadata:
   dependencies:
     "@cratis/arc.core": "workspace:^"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@opentelemetry/api": "npm:^1.9.0"
     mongodb: "npm:^6.21.0"
     rxjs: "npm:^7.8.2"
@@ -332,7 +332,7 @@ __metadata:
     "@cratis/arc": "npm:22.45.0"
     "@cratis/arc.react": "npm:22.45.0"
     "@cratis/components": "npm:4.23.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@types/react": "npm:^19.2.0"
     "@types/react-dom": "npm:^19.2.0"
     react: "npm:^19.2.0"
@@ -354,9 +354,9 @@ __metadata:
     "@cratis/arc.express": "workspace:^"
     "@cratis/arc.react": "npm:22.45.0"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/chronicle": "npm:6.49.0"
+    "@cratis/chronicle": "npm:6.83.0"
     "@cratis/components": "npm:4.23.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/react": "npm:^16.3.3"
     "@types/jsdom": "npm:^27"
@@ -384,7 +384,7 @@ __metadata:
     "@cratis/arc.mongodb": "workspace:^"
     "@cratis/arc.react": "npm:22.45.0"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@opentelemetry/api": "npm:^1.9.0"
     "@types/react": "npm:^19.2.0"
     "@types/react-dom": "npm:^19.2.0"
@@ -419,23 +419,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cratis/chronicle.contracts@npm:19.30.0":
-  version: 19.30.0
-  resolution: "@cratis/chronicle.contracts@npm:19.30.0"
+"@cratis/chronicle.contracts@npm:19.239.0":
+  version: 19.239.0
+  resolution: "@cratis/chronicle.contracts@npm:19.239.0"
   dependencies:
-    "@bufbuild/protobuf": "npm:^2.14.0"
-    "@grpc/grpc-js": "npm:^1.14.4"
-    nice-grpc: "npm:^2.1.17"
-  checksum: 10c0/f5610eabdb40654f4cb45d9c9bd676c35e093b34d0221374db5a98bb5b8b86131278ae335082ef8bae9d5e10762b83aaf7f6f4e1bbe5f58dd42d1b3fdddb6ae7
+    "@bufbuild/protobuf": "npm:^2.17.0"
+    "@grpc/grpc-js": "npm:^1.14.7"
+    nice-grpc: "npm:^2.2.0"
+  checksum: 10c0/927d2149a77d08cebd9ac1dc8d3c474a5713722263cbf7160b3dac2406624f5150c4bfd5847c18a0f45c81d0cab095ca3e1cef7a1802799800bf99f091798aa7
   languageName: node
   linkType: hard
 
-"@cratis/chronicle@npm:6.49.0":
-  version: 6.49.0
-  resolution: "@cratis/chronicle@npm:6.49.0"
+"@cratis/chronicle@npm:6.83.0":
+  version: 6.83.0
+  resolution: "@cratis/chronicle@npm:6.83.0"
   dependencies:
     "@bufbuild/protobuf": "npm:^2.16.0"
-    "@cratis/chronicle.contracts": "npm:19.30.0"
+    "@cratis/chronicle.contracts": "npm:19.239.0"
     "@grpc/grpc-js": "npm:^1.14.5"
     "@opentelemetry/api": "npm:^1.9.1"
     glob: "npm:^13.0.6"
@@ -444,8 +444,8 @@ __metadata:
     reflect-metadata: "npm:^0.2.2"
     undici: "npm:^8.11.2"
   peerDependencies:
-    "@cratis/fundamentals": ^7.20.0
-  checksum: 10c0/928aad4ddeb0312c4121fa66fd739cbd8cb3e13baa027f0a2a7d23d6248ed64f405922cfc2137cae974965c6ab3f32f2c987bfc193e49d83c2e9bbea86711e5a
+    "@cratis/fundamentals": ^7.24.1
+  checksum: 10c0/a6ae8ecadd1e605983243062b15dc88f36c803c17acccd044197e00827cb8e799213321c5e4fdd45ebca1daeff00edfd5236915fa3cc2d5db95861bd2911b45c
   languageName: node
   linkType: hard
 
@@ -494,10 +494,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@cratis/fundamentals@npm:7.22.0, @cratis/fundamentals@npm:^7.19.8":
-  version: 7.22.0
-  resolution: "@cratis/fundamentals@npm:7.22.0"
-  checksum: 10c0/b02a3f62a8242e3471b2539907c6d96ac95fd75e36d4ab0904ae69ac83ffad645beff6f7e9978dcc622322c4f8b90d3ce9d29c6cd35c5be1846ac22b2d8c5f2b
+"@cratis/fundamentals@npm:7.38.0, @cratis/fundamentals@npm:^7.19.8":
+  version: 7.38.0
+  resolution: "@cratis/fundamentals@npm:7.38.0"
+  checksum: 10c0/cf1c70b97ce70944e0770aaca90504cac375c706a7bd8d8567f85de6cb203ad4f34232a6ce2c9c8db96f2f2d8420078f750c4a36509a43bb134e4fe051cb3b3b
   languageName: node
   linkType: hard
 
@@ -509,8 +509,8 @@ __metadata:
     "@cratis/arc.core": "workspace:^"
     "@cratis/arc.express": "workspace:^"
     "@cratis/arc.testing": "workspace:^"
-    "@cratis/chronicle": "npm:6.49.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/chronicle": "npm:6.83.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     rxjs: "npm:^7.8.2"
     zod: "npm:^4.1.0"
   languageName: unknown
@@ -917,13 +917,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@grpc/grpc-js@npm:^1.14.0, @grpc/grpc-js@npm:^1.14.3, @grpc/grpc-js@npm:^1.14.4, @grpc/grpc-js@npm:^1.14.5":
+"@grpc/grpc-js@npm:^1.14.0, @grpc/grpc-js@npm:^1.14.3, @grpc/grpc-js@npm:^1.14.5":
   version: 1.14.5
   resolution: "@grpc/grpc-js@npm:1.14.5"
   dependencies:
     "@grpc/proto-loader": "npm:^0.8.0"
     "@js-sdsl/ordered-map": "npm:^4.4.2"
   checksum: 10c0/25a44d80127ed166181fc3db25d9815a62081e33331938bdae31830296ec94a1c8ed3ade79fae26642ec3158e97a79936145c680f95c19528ffff334cca491e0
+  languageName: node
+  linkType: hard
+
+"@grpc/grpc-js@npm:^1.14.7":
+  version: 1.14.7
+  resolution: "@grpc/grpc-js@npm:1.14.7"
+  dependencies:
+    "@grpc/proto-loader": "npm:^0.8.0"
+    "@js-sdsl/ordered-map": "npm:^4.4.2"
+  checksum: 10c0/9f6dd28237edbd868f4aeb775f2c9f51a57b1b5ed35cc8dad36cd7b1c7d40010abe3bcba525035fea99dbbffa800a2ead88f57f08af2f623c0962861b68a059a
   languageName: node
   linkType: hard
 
@@ -3144,7 +3154,7 @@ __metadata:
   resolution: "arc-typescript-workspace@workspace:."
   dependencies:
     "@cratis/arc.react": "npm:22.45.0"
-    "@cratis/fundamentals": "npm:7.22.0"
+    "@cratis/fundamentals": "npm:7.38.0"
     "@eslint/js": "npm:^10.0.1"
     "@opentelemetry/api": "npm:^1.9.0"
     "@opentelemetry/context-async-hooks": "npm:^2.0.0"
@@ -6056,6 +6066,17 @@ __metadata:
     abort-controller-x: "npm:^0.5.0"
     nice-grpc-common: "npm:^2.0.4"
   checksum: 10c0/e41da0e8cf4962d55395e8f80213fcc9a88cba4528a53fc1006ec82d869747bec1ffcdb34371c5db0034a33741a94da02df5ca5150bbc7696a3d509f1890bd9d
+  languageName: node
+  linkType: hard
+
+"nice-grpc@npm:^2.2.0":
+  version: 2.2.0
+  resolution: "nice-grpc@npm:2.2.0"
+  dependencies:
+    "@grpc/grpc-js": "npm:^1.14.0"
+    abort-controller-x: "npm:^0.5.0"
+    nice-grpc-common: "npm:^2.0.4"
+  checksum: 10c0/432f3c5c101c3d4488ae6bb8c1af6456f34e592c5958609e3ddb99232bff066aa24e82605b597e52883c28e3676151db7eab146ad0df64d5c46c36f1aad04513
   languageName: node
   linkType: hard
 

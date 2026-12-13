@@ -5,6 +5,7 @@ import type { ExecutionContext, ServiceRegistry, ServiceScope } from '@cratis/ar
 import type { IEventStore } from '@cratis/chronicle';
 import type { ChronicleArtifacts } from './ChronicleArtifacts.js';
 import type { ChronicleRegistration } from './ChronicleOptions.js';
+import { RehearsalNamespaces } from './rehearsals/RehearsalNamespaces.js';
 
 /** Where Arc's Chronicle services get the event store for an execution. ChronicleRuntime is one. */
 export interface ChronicleStoreSource {
@@ -16,7 +17,10 @@ export interface ChronicleStoreSource {
 
 interface DeliveryBinding {
     readonly registry: ServiceRegistry;
+    /** The tenant of the production namespace the delivered events belong to. */
     readonly tenantId: string;
+    /** The namespace the events were delivered from, which addresses a rehearsal or branch inside the tenant's namespace. */
+    readonly namespace: string;
     readonly store: IEventStore;
 }
 
@@ -25,7 +29,7 @@ const deliveries = new WeakMap<AbortSignal, DeliveryBinding>();
 
 /** @internal Pin Arc scopes of this registry that run with the delivery's signal to the store the SDK delivered from. */
 export function bindDeliveryStore(signal: AbortSignal, registry: ServiceRegistry, store: IEventStore): void {
-    deliveries.set(signal, { registry, tenantId: store.namespace.value, store });
+    deliveries.set(signal, { registry, tenantId: RehearsalNamespaces.productionOf(store.namespace.value), namespace: store.namespace.value, store });
 }
 
 function bindingFor(scope: ServiceScope): DeliveryBinding | undefined {
@@ -33,7 +37,7 @@ function bindingFor(scope: ServiceScope): DeliveryBinding | undefined {
     const binding = identity && deliveries.get(identity.signal);
     if (!binding) return undefined;
     if (binding.registry !== scope.registry || identity.tenantId !== binding.tenantId)
-        throw new Error(`Chronicle delivery for ${binding.store.name.value}/${binding.tenantId} does not belong to this Arc scope`);
+        throw new Error(`Chronicle delivery for ${binding.store.name.value}/${binding.namespace} does not belong to this Arc scope`);
     return binding;
 }
 
@@ -47,7 +51,7 @@ export function currentDeliverySignal(registry: ServiceRegistry, eventStore: str
     catch { return undefined; }
     const binding = bindingFor(scope);
     if (!binding) return undefined;
-    if (binding.registry !== registry || binding.store.name.value !== eventStore || binding.tenantId !== namespace)
+    if (binding.registry !== registry || binding.store.name.value !== eventStore || binding.namespace !== namespace)
         throw new Error(`Reactor commands for ${eventStore}/${namespace} do not match their Chronicle delivery`);
     return scope.identity!.signal;
 }
@@ -69,8 +73,9 @@ export class ChronicleScopedStore implements ChronicleStoreSource {
         const delivery = this.#delivery;
         if (!delivery) return this.#source.getStore(context);
         // Fail closed rather than fall back to the runtime's client.
-        if (delivery.store.name.value !== this.#source.options.eventStore || context.tenantId !== delivery.tenantId)
-            throw new Error(`Chronicle delivery for ${delivery.store.name.value}/${delivery.tenantId} cannot serve ` +
+        if (delivery.store.name.value !== this.#source.options.eventStore || context.tenantId !== delivery.tenantId ||
+            context.rehearsal?.rehearsal?.name.toLowerCase() !== RehearsalNamespaces.rehearsalOf(delivery.namespace))
+            throw new Error(`Chronicle delivery for ${delivery.store.name.value}/${delivery.namespace} cannot serve ` +
                 `${this.#source.options.eventStore}/${context.tenantId ?? 'the default namespace'}`);
         return delivery.store;
     }

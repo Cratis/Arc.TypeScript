@@ -27,6 +27,6 @@
   "client": {
     "@cratis/arc": "22.45.0",
     "@cratis/arc.react": "22.45.0",
-    "@cratis/fundamentals": "7.22.0"
+    "@cratis/fundamentals": "7.38.0"
   }
 }

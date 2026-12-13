@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { ArcApplicationBuilder } from '@cratis/arc.core';
-import type { ArcServer } from '@cratis/arc.core';
+import type { ArcOptions, ArcServer } from '@cratis/arc.core';
 import { ArtifactCompletionFailed, ArtifactDelivery, ArtifactKind } from '@cratis/chronicle/artifacts';
 import type { ActivatedArtifact, ArtifactActivationContext, ArtifactInvocationContext } from '@cratis/chronicle/artifacts';
 import type { Constructor } from '@cratis/fundamentals';
@@ -14,6 +14,10 @@ type BuiltApplication = Awaited<ReturnType<ArcApplicationBuilder['build']>>;
 export class an_activator {
     readonly store = 'Orders';
     readonly tenant = 'tenant-a';
+    /** The namespace deliveries come from; the tenant's production namespace unless a rehearsal is addressed. */
+    namespace = this.tenant;
+    /** The options the application is built with. */
+    options: ArcOptions = {};
     readonly readModels = {};
     delivery = new AbortController();
     builder = new ArcApplicationBuilder();
@@ -25,7 +29,7 @@ export class an_activator {
     async build(): Promise<void> {
         disposals.length = 0;
         this.delivery = new AbortController();
-        this.builder = new ArcApplicationBuilder();
+        this.builder = new ArcApplicationBuilder(this.options);
         this.builder.services.addScoped(Dependency).addScoped(FailingCleanup).addScoped(ActivatedReactor)
             .addScoped(ReactorWithFailingCleanup).addScoped(ReactorThatCannotBeConstructed).addSingleton(SingletonReactor);
         this.builder.services.addScoped(GatedReactor, async scope => {
@@ -82,7 +86,7 @@ export class an_activator {
         return {
             kind: ArtifactKind.Reactor, artifactId: 'orders-reactor', eventSequenceId: 'event-log', partition: 'order-1',
             signal: this.delivery.signal, readModels,
-            eventStore: { name: { value: store }, namespace: { value: this.tenant }, readModels: this.readModels }
+            eventStore: { name: { value: store }, namespace: { value: this.namespace }, readModels: this.readModels }
         };
     }
 }

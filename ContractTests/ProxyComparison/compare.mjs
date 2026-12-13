@@ -122,7 +122,7 @@ export async function compare({ regenerateDotnet = true, capture = false } = {})
     assert.ok(!capture || regenerateDotnet, 'Capturing requires actual .NET regeneration');
     assert.equal(require('@cratis/arc/package.json').version, '22.45.0');
     assert.equal(require('@cratis/arc.react/package.json').version, '22.45.0');
-    assert.equal(require('@cratis/fundamentals/package.json').version, '7.22.0');
+    assert.equal(require('@cratis/fundamentals/package.json').version, '7.38.0');
     const fingerprints = fingerprintDotnetInputs(await readFile(join(root, dotnetSource)), dotnetOptions);
     const recorded = capture ? undefined : JSON.parse(await readFile(join(fixture, 'provenance.json'), 'utf8'));
     // Fail before allocating scratch or compiling: offline CI cannot regenerate changed C# inputs.
@@ -163,7 +163,7 @@ export async function compare({ regenerateDotnet = true, capture = false } = {})
             typescript: { package: '@cratis/arc.proxygenerator', version: JSON.parse(await readFile(join(root, 'Source/Tools/ProxyGenerator/package.json'), 'utf8')).version,
                 entryPoint: 'generateFromSource', project: 'ContractTests/ProxyComparison/TypeScript/tsconfig.json',
                 artifacts: 'ContractTests/ProxyComparison/TypeScript', options: typescriptOptions },
-            client: { '@cratis/arc': '22.45.0', '@cratis/arc.react': '22.45.0', '@cratis/fundamentals': '7.22.0' }
+            client: { '@cratis/arc': '22.45.0', '@cratis/arc.react': '22.45.0', '@cratis/fundamentals': '7.38.0' }
         };
         if (capture) {
             for (const family of ['DotNET', 'TypeScript']) await cp(join(output, family), join(snapshots, family), { recursive: true });

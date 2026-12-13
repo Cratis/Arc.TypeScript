@@ -11,6 +11,11 @@ export interface MongoReadModelsOptions<T extends Document, I> {
     /** Explicit fields that a caller may request through Arc sorting. */
     readonly sortableFields?: readonly string[];
     readonly databaseForTenant: (tenantId: string, context: ExecutionContext) => string;
+    /**
+     * Names the event store database of a Chronicle namespace, such as `acme~staging`, where Chronicle keeps what a
+     * rehearsal removed. Work in a rehearsal reads the rehearsal's documents on top of production's and needs it.
+     */
+    readonly eventStoreDatabaseNameResolver?: (namespace: string) => string;
     /** Application-owned mapping from parsed query input to a trusted MongoDB filter. */
     readonly filterFor: (input: I, context: ExecutionContext) => Filter<T>;
     /**

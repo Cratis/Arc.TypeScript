@@ -24,3 +24,8 @@ export type { ChronicleRegistration } from './ChronicleOptions.js';
 export type { ChronicleStoreSource } from './ChronicleStores.js';
 export type { ChronicleCommandDefinition } from './ChronicleCommandDefinition.js';
 export type { ChronicleProduced } from './ChronicleProduced.js';
+export { ChronicleAudit, anonymousAuditEventSource, auditEventFor } from './auditing/ChronicleAudit.js';
+export { AvailabilityOverridesUsed, NonDefaultContextAccepted, RehearsalRevalidationRefused, RehearsalSelectionConfirmed,
+    RehearsalSelectionRefused } from './auditing/AuditEvents.js';
+export { ChronicleRehearsals } from './rehearsals/ChronicleRehearsals.js';
+export { RehearsalNamespaces, TenantIdIsNotAValidNamespace } from './rehearsals/RehearsalNamespaces.js';

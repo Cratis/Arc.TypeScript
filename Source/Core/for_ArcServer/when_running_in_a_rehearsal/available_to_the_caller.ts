@@ -6,18 +6,18 @@ import { AuditAction } from '../../auditing/AuditAction.js';
 import { aRehearsingServer, caller, dock, pay, send, type RecordedAudit } from '../given/a_rehearsing_server.js';
 
 should();
-describe('when running in a rehearsal the switching policy allows', () => {
+describe('when running in a rehearsal that is available to the caller and authorizes it', () => {
     let server: ArcServer;
     let audit: RecordedAudit;
     let docked: Response;
     let paid: Response;
     let production: Response;
     beforeEach(async () => {
-        ({ server, audit } = aRehearsingServer('Production', { allowRehearsalSwitching: true, rehearsalRoles: 'Tester' }));
-        const rehearsing = { ...caller('tess', 'Tester'), 'x-cratis-rehearsal': 'staging' };
+        ({ server, audit } = aRehearsingServer('Production', { allowRehearsalSwitching: true }));
+        const rehearsing = { ...caller('dave', 'Developer'), 'x-cratis-rehearsal': 'staging' };
         docked = (await send(server, dock, rehearsing))!;
         paid = (await send(server, pay, rehearsing))!;
-        production = (await send(server, dock, caller('tess', 'Tester')))!;
+        production = (await send(server, dock, caller('dave', 'Developer')))!;
     });
     afterEach(() => server.dispose());
 
@@ -28,5 +28,5 @@ describe('when running in a rehearsal the switching policy allows', () => {
     });
     it('should leave production as it is', () => production.status.should.equal(403));
     it('should audit each accepted request in the rehearsal', () => audit.records.should.deep.equal([0, 1].map(() => ({
-        action: AuditAction.NonDefaultContextAccepted, subject: 'tess', tenant: undefined, rehearsal: 'Staging', detail: 'Policy' }))));
+        action: AuditAction.NonDefaultContextAccepted, subject: 'dave', tenant: undefined, rehearsal: 'Staging', detail: 'Policy' }))));
 });

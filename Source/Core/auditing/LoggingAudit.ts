@@ -17,6 +17,7 @@ export interface AuditLogEntry {
     readonly subject?: string;
     readonly tenant?: string;
     readonly rehearsal?: string;
+    readonly refusal?: string;
     readonly detail?: string;
     /** The rendered message, the same as Arc on .NET writes. */
     readonly message: string;
@@ -33,12 +34,13 @@ export class LoggingAudit implements Audit {
 
     record(record: AuditRecord): void {
         const action = AuditAction[record.action] ?? String(record.action);
-        const { subject, tenant, rehearsal, detail } = record;
-        this.write({ category: AuditTelemetry.category, eventId: record.action, action, subject, tenant, rehearsal, detail,
-            message: `Audit ${action}: subject '${subject ?? ''}', tenant '${tenant ?? ''}', rehearsal '${rehearsal ?? ''}', ${detail ?? ''}` });
+        const { subject, tenant, rehearsal, refusal, detail } = record;
+        this.write({ category: AuditTelemetry.category, eventId: record.action, action, subject, tenant, rehearsal, refusal, detail,
+            message: `Audit ${action}: subject '${subject ?? ''}', tenant '${tenant ?? ''}', rehearsal '${rehearsal ?? ''}', refusal '${refusal ?? ''}', ${detail ?? ''}` });
         const attributes: Attributes = { [AuditTelemetry.action]: action };
         if (tenant !== undefined) attributes[AuditTelemetry.tenant] = tenant;
         if (rehearsal !== undefined) attributes[AuditTelemetry.rehearsal] = rehearsal;
+        if (refusal !== undefined) attributes[AuditTelemetry.refusal] = refusal;
         trace.getActiveSpan()?.addEvent(AuditTelemetry.spanEvent, attributes);
     }
 }

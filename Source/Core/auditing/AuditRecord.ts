@@ -12,6 +12,8 @@ export interface AuditRecord {
     readonly tenant?: string;
     /** The rehearsal the action was about; undefined for production. */
     readonly rehearsal?: string;
+    /** Why a selection or revalidation was refused, in its wire form such as `not-available` or `forbidden`. */
+    readonly refusal?: string;
     /** What else describes the action, such as the trust that accepted a context or the override permission. */
     readonly detail?: string;
 }

@@ -94,22 +94,42 @@ export class AvailabilityService {
 
     /** Decide a part for the caller, over the arguments it is asked with. Throws {@link AvailabilityFailure} when it cannot be decided. */
     async decide(context: ExecutionContext, part: Part, args?: unknown): Promise<Decision> {
-        const { definition = {}, audienceSource, suspensionSource } = this.options;
         const layers = context.rehearsal ?? productionRehearsalContext;
+        const suspended = this.options.suspensionSource === undefined ? [] : await this.options.suspensionSource.suspended();
+        return this.#decide(part, this.#environment(context, layers, [...suspended, ...layers.rehearsal?.suspends ?? []], args));
+    }
+
+    /**
+     * Whether every gate holds for a caller, with its production audiences only: the tenant, user and system grants, never a
+     * rehearsal's preset or overrides. Used to decide who a rehearsal is available for; suspensions do not apply to it.
+     * @returns false when a gate does not hold or cannot be decided.
+     */
+    async isAvailableTo(caller: Pick<ExecutionContext, 'principal' | 'tenantId'>, gates: readonly AvailabilityExpression[]): Promise<boolean> {
+        const part: Part = { name: '', kind: 'command', module: '', feature: '', slice: '', gates };
+        try {
+            return (await this.#decide(part, this.#environment(caller, productionRehearsalContext, []))).isAvailable;
+        } catch { return false; }
+    }
+
+    #environment(context: Pick<ExecutionContext, 'principal' | 'tenantId'>, layers: RehearsalContext, suspended: readonly string[], args?: unknown): Environment {
+        const { definition = {}, audienceSource } = this.options;
         const subject = { tenant: context.tenantId, user: context.principal?.id };
         const ambient: Record<string, unknown> = { tenant: context.tenantId ?? absent,
             identity: { user: context.principal?.id, isSystem: false } };
         if (args !== undefined) ambient.arguments = args;
-        const environment: Environment = {
+        return {
             ambient,
             audiences: async () => this.#layered(layers, audienceSource === undefined ? [] : await audienceSource.grants(subject)),
             values: Object.fromEntries(Object.entries(definition.values ?? {}).map(([name, provider]) =>
                 [name, async (ambientValues: Readonly<Record<string, unknown>>) => provider(ambientValues)])),
             blocks: definition.blocks,
             conditions: definition.conditions,
-            suspended: [...suspensionSource === undefined ? [] : await suspensionSource.suspended(), ...layers.rehearsal?.suspends ?? []],
+            suspended,
             switched: switchOf(layers.overrides)
         };
+    }
+
+    async #decide(part: Part, environment: Environment): Promise<Decision> {
         try {
             return await decide(part, environment);
         } catch (error) {
