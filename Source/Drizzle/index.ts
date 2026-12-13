@@ -22,3 +22,6 @@ export type { ColumnCodec } from './ColumnCodec.js';
 export { conceptCodec, guidCodec, dateOnlyCodec, timeOnlyCodec, timeSpanCodec, jsonCodec } from './ColumnCodec.js';
 export { ConceptCodecKind } from './ConceptCodecKind.js';
 export { pgColumn, mysqlColumn, sqliteColumn } from './columns.js';
+export { DrizzleReadModelOverlay, tombstonesTableName } from './overlays/DrizzleReadModelOverlay.js';
+export type { DrizzleOverlaySettings, DrizzleTombstonesDatabase } from './overlays/DrizzleReadModelOverlay.js';
+export { chronicleSuffixedName } from './overlays/chronicleSuffixedName.js';
