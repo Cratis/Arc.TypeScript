@@ -95,7 +95,7 @@ createServer({ cert: readFileSync('/etc/arc/tls.crt'), key: readFileSync('/etc/a
 | `allowedDnsNames` | The DNS subject alternative names admitted for the peer. Wildcards are refused and the common name is never matched. |
 | `reloadIntervalSeconds` | How often the bundle is reloaded, at least 5; 60 by default. A bundle that becomes unreadable or invalid is reported, and the last good one is kept. |
 
-The certificate must chain to an authority in the bundle, be valid now, and allow client authentication. Required admission with a missing or invalid bundle, no DNS names or a wildcard fails `new ArcServer`. The bound settings are `Cratis:Arc:ForwardedIdentity:ClientCertificate:Required`, `:TrustedCertificateAuthoritiesPath`, `:AllowedDnsNames:0` and `:ReloadIntervalSeconds`.
+The certificate must chain to an authority in the bundle, be valid now, and allow client authentication. As with Arc on .NET's platform chain builder, a chain is refused when an authority has more authorities below it than its path length allows, or when any certificate in it has a critical extension other than basic constraints, key usage, extended key usage and subject alternative name. Name constraints are refused rather than evaluated, so keep them out of the forwarding authorities. Required admission with a missing or invalid bundle, no DNS names or a wildcard fails `new ArcServer`. The bound settings are `Cratis:Arc:ForwardedIdentity:ClientCertificate:Required`, `:TrustedCertificateAuthoritiesPath`, `:AllowedDnsNames:0` and `:ReloadIntervalSeconds`.
 
 When admission is required, every reader of forwarded identity asks it first. A v1 or v3 credential, or the headers the [unsigned handler](authproxy-easyauth.md) reads, from a peer that is not admitted are ignored and the request is anonymous; a v2 credential from such a peer fails with `hop`. Refused peers are reported at most once a minute per reason, with the certificate's SHA-256 fingerprint and subject, never a header value.
 
@@ -103,10 +103,13 @@ The listener must terminate TLS itself, so pass TLS through to the Node process:
 
 ## Configure v2
 
-Version 2 is signed with AuthProxy's P-256 private key; Arc holds only the public keys, so a backend cannot forge identity for another. Configure `v2` with the audience of this backend in AuthProxy's resource catalog, the realm issuer, the public keys and a nonce store:
+Version 2 is signed with AuthProxy's P-256 private key; Arc holds only the public keys, so a backend cannot forge identity for another. Configure `v2` with the audience of this backend in AuthProxy's resource catalog, the realm issuer, the public keys, a nonce store and the person directory:
 
 ```typescript title="signed-forwarded-identity-v2.ts"
 import { ArcServer } from '@cratis/arc.core';
+
+// Your link from verified accounts to persisted people, keyed by issuer and subject.
+const people = new Map<string, string>();
 
 const server = new ArcServer({
     forwardedIdentity: {
@@ -120,7 +123,9 @@ const server = new ArcServer({
             audience: 'orders-api',
             realmIssuer: 'https://identity.example.com',
             keys: [{ keyId: 'k1', publicKeyPem: process.env.ARC_FORWARDED_IDENTITY_V2_PUBLIC_KEY ?? '' }],
-            nonceStore: 'process-local'
+            nonceStore: 'process-local',
+            // The persisted person a verified account is linked to, or undefined when it is not linked.
+            personDirectory: ({ issuer, subject }) => people.get(`${issuer} ${subject}`)
         }
     }
 });
@@ -132,9 +137,10 @@ const server = new ArcServer({
 | `v2.realmIssuer` | The exact issuer a person's `x-cratis-issuer` must name |
 | `v2.keys` | Public P-256 keys in PEM form with distinct ids. A private key, an RSA key or another curve fails `new ArcServer`. |
 | `v2.nonceStore` | Required, never defaulted: `'process-local'` for one process, or a fleet-wide `ForwardedIdentityNonceStore` |
-| `v2.bearerVerifier` | Verifies a bearer token AuthProxy forwards with the envelope; without it, a forwarded bearer is refused |
+| `v2.bearerVerifier` | Verifies a bearer token AuthProxy forwards with the envelope; without it, a forwarded bearer is refused. It returns the account, the caller and the tenant the token is bound to. |
+| `v2.personDirectory` | Required: finds the persisted person a verified account (`issuer`, `subject`) is linked to, by its account and never by claims. It returns the person's id, or undefined when the account is not linked. |
 
-The bound settings are `Cratis:Arc:ForwardedIdentity:V2:Audience`, `:RealmIssuer`, `:Keys:0:KeyId`, `:Keys:0:PublicKeyPem` and `:NonceStore` (`process-local`). A nonce store object and a bearer verifier are given in code. With `v2` and without `audience` and `keys`, only version 2 is accepted and a v1 or v3 envelope fails with `version`; with both, each envelope is verified by its own version while you migrate.
+The bound settings are `Cratis:Arc:ForwardedIdentity:V2:Audience`, `:RealmIssuer`, `:Keys:0:KeyId`, `:Keys:0:PublicKeyPem` and `:NonceStore` (`process-local`). A nonce store object, a bearer verifier and the person directory are given in code. With `v2` and without `audience` and `keys`, only version 2 is accepted and a v1 or v3 envelope fails with `version`; with both, each envelope is verified by its own version while you migrate.
 
 ### What v2 verifies
 
@@ -154,7 +160,19 @@ The covered headers are those of v1 and the credential metadata headers above, `
 
 ### The caller of a v2 envelope
 
-A forwarded bearer's own verifier builds the caller; the envelope never does. Without a bearer, Arc builds the caller from the signed principal only for a person's direct `browser-session` (no actor, no grant, no on-behalf header), and for an `on-behalf-session` whose [on-behalf forward](acting-on-behalf-of.md) verifies and names the actor of `x-cratis-act`. Any other credential kind without a bearer, tenant headers that are empty or disagree, or an invalid token scope fails authentication. The reported detail names the reason: `credential`, `unsupported-profile`, `tenant-mismatch`, `metadata` or `invalid-actor`.
+Arc builds the caller as Arc on .NET's verified-caller source and builder do. A forwarded bearer's own verifier builds the caller; the envelope never does. Without a bearer, Arc builds the caller from the signed principal only for a person's direct `browser-session` (no actor, no grant, no on-behalf header) whose account `personDirectory` links to a person; the person's id is the caller's `urn:cratis:arc:identity:person` claim (`ForwardedIdentityV2Claims.person`), which a forwarded principal can never set. Every other profile is refused, an `on-behalf-session` included. The reported detail names the reason:
+
+| Detail | Refused because |
+| --- | --- |
+| `credential` | A `pat` credential arrives without its bearer |
+| `unsupported-profile` | Any credential other than a forwarded bearer or a direct browser session, such as `oauth-grant` without its bearer, an `on-behalf-session`, or a browser session with an actor, a grant or an on-behalf header |
+| `tenant-mismatch` | The tenant headers are empty or disagree |
+| `metadata` | The token scope or client id is invalid |
+| `missing-required-field` | The account is not linked to a person, or the credential id, client id, identity provider, authentication context or authentication time is blank or not positive |
+| `invalid-account-key` | The issuer is not an absolute `https` URI, or the subject is not a canonical UUID v4 |
+| `source-refused` | The person directory failed |
+
+The caller is verified for the tenant its envelope signs, or the tenant its bearer is bound to, and the request must resolve exactly that tenant: a caller verified for no tenant needs a request that resolves none. Otherwise the request fails with 401 when its tenant is resolved, as Arc on .NET refuses it with `TenantMismatch`. This matters when tenancy resolves from a query, subdomain, claim or fixed tenant rather than the signed header.
 
 ### Nonce stores
 
@@ -170,7 +188,7 @@ Arc for TypeScript runs every one of the 220 positive and negative cases of Arc 
 
 ## On-behalf forwards
 
-A signed request carrying `x-cratis-on-behalf-actor` and `x-cratis-on-behalf-assertion` is authenticated only when the signature checks out **and** the forward passes [on-behalf verification](acting-on-behalf-of.md), configured with `onBehalfOf`. Without `onBehalfOf`, or with any other `x-cratis-on-behalf*` header, it is rejected. Under v2 the credential kind must be `on-behalf-session` and the verified actor must be the actor of `x-cratis-act`. An on-behalf session runs only in the rehearsal a version 3 proof carries.
+A signed request carrying `x-cratis-on-behalf-actor` and `x-cratis-on-behalf-assertion` is authenticated only when the signature checks out **and** the forward passes [on-behalf verification](acting-on-behalf-of.md), configured with `onBehalfOf`. Without `onBehalfOf`, or with any other `x-cratis-on-behalf*` header, it is rejected. This applies to versions 1 and 3; under v2 an on-behalf session is refused, as in Arc on .NET. An on-behalf session runs only in the rehearsal a version 3 proof carries.
 
 ## Rehearsals behind AuthProxy
 

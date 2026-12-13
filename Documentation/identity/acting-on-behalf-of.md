@@ -40,7 +40,7 @@ const builder = ArcApplication.createBuilder({
 - Each signing key is an RSA public key of at least 2048 bits in PEM form. A private key, a key that is not PEM, a repeated key identifier, or a missing issuer, audience or key fails `new ArcServer` with `InvalidOnBehalfOfConfiguration`. A key shorter than 2048 bits is reported to the `logger` and refuses every forward signed with it. For rotation, add the new public key before AuthProxy signs with it.
 - `clockSkewSeconds` is 30 by default.
 
-With [`forwardedIdentity`](signed-forwarded-identity.md), the signed verifier checks the forward after AuthProxy's signature, which covers both headers. Under a [version 2 envelope](signed-forwarded-identity.md#configure-v2) the forward must also be an `on-behalf-session` credential, and the verified actor must be the actor the envelope signs in `x-cratis-act`; any other on-behalf header, or a forward on another credential kind, is refused. Without `forwardedIdentity`, pass the options to the header handler instead: `microsoftIdentityPlatform({ onBehalfOf })`.
+With [`forwardedIdentity`](signed-forwarded-identity.md), the signed verifier checks the forward after AuthProxy's v1 or v3 signature, which covers both headers. A [version 2 envelope](signed-forwarded-identity.md#configure-v2) never carries an on-behalf session: as in Arc on .NET, an `on-behalf-session` credential, and any on-behalf header under v2, is refused as an unsupported profile. Without `forwardedIdentity`, pass the options to the header handler instead: `microsoftIdentityPlatform({ onBehalfOf })`.
 
 ## What Arc verifies
 
