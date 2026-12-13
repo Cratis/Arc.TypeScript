@@ -3,7 +3,7 @@
 
 # Client and backend contract checks
 
-`Client/` compiles and exercises generated proxies against the published browser client, pinned to `@cratis/arc` and `@cratis/arc.react` 22.45.0 and `@cratis/fundamentals` 7.22.0. `Http/` compares HTTP behavior with the [locked .NET fixture](DotNET/README.md). `LegacyDecorators/` and `Typecheck/` protect decorator consumption.
+`Client/` compiles and exercises generated proxies against the published browser client, pinned to `@cratis/arc` and `@cratis/arc.react` 22.45.0 and `@cratis/fundamentals` 7.38.0. `Http/` compares HTTP behavior with the [locked .NET fixture](DotNET/README.md). `LegacyDecorators/` and `Typecheck/` protect decorator consumption.
 
 ## Compare proxy generators
 
