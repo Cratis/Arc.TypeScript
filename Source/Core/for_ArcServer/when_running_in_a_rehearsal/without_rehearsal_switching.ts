@@ -28,5 +28,6 @@ describe('when running in a rehearsal without rehearsal switching outside Develo
     });
     it('should refuse an observable connection with 403', () => stream.status.should.equal(403));
     it('should refuse a discovery request with 403', () => listing.status.should.equal(403));
-    it('should audit nothing', () => audit.records.should.deep.equal([]));
+    it('should tell that the application does not allow switching', async () => (await listing.json()).should.deep.equal({ refusal: 'switching-not-allowed' }));
+    it('should audit each refusal', () => audit.records.map(_ => _.refusal).should.deep.equal(['switching-not-allowed', 'switching-not-allowed', 'switching-not-allowed']));
 });

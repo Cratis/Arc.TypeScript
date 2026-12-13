@@ -14,5 +14,7 @@ export const AuditTelemetry = {
     /** The span attribute telling whether a request runs in anything else than production without overrides. */
     selectionElevated: 'cratis.selection.elevated',
     /** The span event attribute naming the audited action. */
-    action: 'cratis.audit.action'
+    action: 'cratis.audit.action',
+    /** The span event attribute naming why a selection was refused, such as `not-available` or `forbidden`. */
+    refusal: 'cratis.audit.refusal'
 } as const;

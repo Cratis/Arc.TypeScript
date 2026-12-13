@@ -8,6 +8,7 @@ import type { ExecutionContext } from '../execution/ExecutionContext.js';
 import { isValidRehearsalName } from '../rehearsals/RehearsalName.js';
 import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
 import type { SelectableRehearsals } from '../switching/SwitchingStatus.js';
+import { switchingCaller } from '../switching/SwitchingCaller.js';
 import type { EndpointResponse } from './EndpointResponse.js';
 
 const ordinal = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
@@ -24,8 +25,10 @@ async function auditSelection(server: ArcServer, context: ExecutionContext, purp
     const action = selectionAction(purpose, selectable.rehearsals.some(name => name.toLowerCase() === requested));
     if (action === undefined) return;
     // Only a valid name is recorded, so a caller cannot write arbitrary text into the audit trail.
+    const confirmed = action === AuditAction.RehearsalSelectionConfirmed;
     await recordAudit(server.audit, { action, subject: auditSubjectOf(context.principal), tenant: context.tenantId,
-        rehearsal: isValidRehearsalName(rehearsal.trim()) ? rehearsal.trim() : undefined, detail: selectable.overridePermission },
+        rehearsal: isValidRehearsalName(rehearsal.trim()) ? rehearsal.trim() : undefined, detail: selectable.overridePermission,
+        refusal: confirmed ? undefined : selectable.refusal ?? 'forbidden' },
     server.options, context.correlationId);
 }
 
@@ -36,7 +39,8 @@ export async function handleSelectableRehearsals(server: ArcServer, request: Req
     const query = new URL(request.url).searchParams;
     const purpose = query.get('purpose')?.toLowerCase();
     if (purpose !== 'select' && purpose !== 'revalidate') return response.send({ error: 'The purpose must be select or revalidate' }, 400);
-    const selectable = await server.switching.selectable(context.principal);
+    const selectable = await server.switching.selectable(switchingCaller(context.principal, context.tenantId, context.correlationId),
+        query.get('rehearsal') ?? undefined);
     await auditSelection(server, context, purpose, query.get('rehearsal'), selectable);
     return response.send(selectable, 200);
 }
@@ -44,9 +48,13 @@ export async function handleSelectableRehearsals(server: ArcServer, request: Req
 /** Serve the declared rehearsals, or the availability model with the entries overrides are encoded against. */
 export async function handleRehearsalDiscovery(server: ArcServer, path: string, context: ExecutionContext,
     response: EndpointResponse): Promise<Response> {
-    if (path === RehearsalRoutes.rehearsals) return response.send(server.switching.rehearsals.all.map(rehearsal => ({
-        name: rehearsal.name, description: rehearsal.description, grants: rehearsal.grants, suspends: rehearsal.suspends
-    })), 200);
+    if (path === RehearsalRoutes.rehearsals) {
+        const caller = switchingCaller(context.principal, context.tenantId, context.correlationId);
+        const rehearsals = [];
+        for (const rehearsal of server.switching.rehearsals.all) rehearsals.push({ name: rehearsal.name, description: rehearsal.description,
+            grants: rehearsal.grants, suspends: rehearsal.suspends, access: await server.switching.accessTo(caller, rehearsal) });
+        return response.send(rehearsals, 200);
+    }
     const availability = server.availability!;
     const manifest = await availability.overrideManifest();
     return response.send({

@@ -30,9 +30,7 @@ const query = z.object({ keepAliveIntervalMs: interval.optional(),
     observableShutdownTimeoutMs: integer(1).optional(), enableObservableHealth: boolean.optional() });
 const hosting = z.object({ applicationUrl: z.string().min(1).optional(), maxBodyBytes: integer(1).optional() });
 const introspection = z.object({ enabled: boolean.optional(), requireAuthentication: boolean.optional(), roles: z.string().optional() });
-const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional(),
-    rehearsalRoles: z.string().optional(), overrideRoles: z.string().optional(),
-    overridePermission: z.preprocess(value => typeof value === 'string' ? value.toLowerCase() : value, z.enum(['none', 'narrow', 'widen'])).optional() });
+const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional() });
 // Environment variables bind an array as a section keyed by index (`Keys__0__KeyId`).
 const indexed = (value: unknown): unknown => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -63,8 +61,7 @@ const names: Record<string, string> = {
     connectionstring: 'connectionString', eventstore: 'eventStore', server: 'server', database: 'database',
     development: 'development', exposeexceptiondetails: 'exposeExceptionDetails', correlationid: 'correlationId',
     introspection: 'introspection', enabled: 'enabled', switching: 'switching', allowtenantswitching: 'allowTenantSwitching',
-    allowrehearsalswitching: 'allowRehearsalSwitching', rehearsalroles: 'rehearsalRoles', overridepermission: 'overridePermission',
-    overrideroles: 'overrideRoles', requireauthentication: 'requireAuthentication', roles: 'roles',
+    allowrehearsalswitching: 'allowRehearsalSwitching', requireauthentication: 'requireAuthentication', roles: 'roles',
     forwardedidentity: 'forwardedIdentity', audience: 'audience', keys: 'keys', keyid: 'keyId', secretbase64: 'secretBase64',
     tenancy: 'tenancy', query: 'query', hosting: 'hosting', httpheader: 'httpHeader',
     resolvertype: 'resolverType', basedomain: 'baseDomain', queryparameter: 'queryParameter', claimtype: 'claimType',

@@ -33,6 +33,7 @@ import { handleRehearsalDiscovery, handleSelectableRehearsals } from './handleRe
 import { admitRehearsal } from '../rehearsals/admitRehearsal.js';
 import { RehearsalHeaders } from '../rehearsals/RehearsalHeaders.js';
 import { RehearsalNotAllowed } from '../rehearsals/RehearsalNotAllowed.js';
+import { rehearsalRefusalWireForm } from '../rehearsals/RehearsalRefusal.js';
 import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
 import { AuditTelemetry } from '../auditing/AuditTelemetry.js';
 import { trace } from '@opentelemetry/api';
@@ -125,10 +126,14 @@ async function executeRequest({ server, bindings, request, native, path, operati
                 return response.send({ error: 'Forbidden' }, 403);
         }
         if (isSelection && !authentication.principal?.isAuthenticated) return response.send({ error: 'Unauthorized' }, 401);
-        const rehearsal = await admitRehearsal(server, request, { ...context, principal: authentication.principal });
+        let resolvingTenant: Promise<string | undefined> | undefined;
+        // The tenant is resolved once, when the rehearsal's gates first need the caller's tenant grants or after admission.
+        const tenantOnce = (): Promise<string | undefined> =>
+            resolvingTenant ??= resolveTenant(server.options, request, authentication.principal, trustedNative);
+        const rehearsal = await admitRehearsal(server, request, { ...context, principal: authentication.principal }, tenantOnce);
         if (isDiscovery && !isProviderDiscovery) return handleIntrospection(server, bindings, path, response);
         if (isIdentity && !authentication.principal) return response.send({ error: 'Unauthorized' }, 401);
-        const tenant = await resolveTenant(server.options, request, authentication.principal, trustedNative);
+        const tenant = await tenantOnce();
         if (tenant !== undefined) trace.getActiveSpan()?.setAttribute(AuditTelemetry.tenant, tenant);
         context = Object.freeze({ ...context, principal: authentication.principal, tenantId: tenant,
             remoteAddress: trustedNative?.remoteAddress, rehearsal });
@@ -150,9 +155,10 @@ async function executeRequest({ server, bindings, request, native, path, operati
         });
     } catch (error) {
         if (error instanceof RehearsalNotAllowed) {
-            if (!operation) return response.send({ error: 'Forbidden' }, 403);
-            return response.send(operation.kind === 'command' ? commandResult(context, { isAuthorized: false })
-                : queryResult(context, { isAuthorized: false }), 403);
+            const refusal = rehearsalRefusalWireForm(error.refusal);
+            if (!operation) return response.send({ refusal }, 403);
+            return response.send({ ...operation.kind === 'command' ? commandResult(context, { isAuthorized: false })
+                : queryResult(context, { isAuthorized: false }), refusal }, 403);
         }
         if (error instanceof TenantRequestError) {
             if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : 'Invalid tenant request' }, error.status);

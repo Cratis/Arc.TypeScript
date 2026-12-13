@@ -150,7 +150,7 @@ export class ObservableQueryHub {
             }).catch(() => output.close());
             return new Response(output.body, { status: 200, headers });
         } catch (error) {
-            if (error instanceof RehearsalNotAllowed) return new Response(null, { status: 403 });
+            if (error instanceof RehearsalNotAllowed) return error.toResponse();
             await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }
@@ -187,7 +187,7 @@ export class ObservableQueryHub {
                 : outcome === HubSubscriptionOutcome.Limited ? 503 : 200 });
         } catch (error) {
             if (error instanceof BadRequest) return new Response(null, { status: 400 });
-            if (error instanceof RehearsalNotAllowed) return new Response(null, { status: 403 });
+            if (error instanceof RehearsalNotAllowed) return error.toResponse();
             await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }

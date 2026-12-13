@@ -32,5 +32,6 @@ for (const host of hosts) {
         });
         it('should not authenticate a credential changed after signing', () => tampered.should.equal(401));
         it('should refuse a rehearsal riding along a v1 proof with 403', () => alongV1.status.should.equal(403));
+        it('should tell that the rehearsal is not proven', () => JSON.parse(alongV1.body).should.deep.equal({ refusal: 'not-proven' }));
     });
 }

@@ -27,21 +27,34 @@ export const dock = '/api/fleet/vessels/dock/dock-vessel';
 export const pay = '/api/fleet/billing/pay/pay-invoice';
 
 /**
- * A server declaring the audiences Plus and Preview and the Staging rehearsal, which grants Plus and suspends Fleet/Billing.
- * `DockVessel` is for Plus; `PayInvoice` is open. Nobody holds an audience.
+ * A server declaring the audiences Plus, Preview, Rehearsers and Testers, and two rehearsals:
+ * - Staging grants Plus and suspends Fleet/Billing. It is available for Rehearsers and authorized by the RehearsalUsers policy
+ *   (role Tester or Developer); inside it, callers holding Testers who satisfy the policy may narrow availability.
+ * - Demo declares no gate, so nobody may select it outside Development.
+ *
+ * `DockVessel` is for Plus; `PayInvoice` is open. The users hold, through their user grants:
+ * - tess (role Tester): Rehearsers and Testers;
+ * - dave (role Developer): Rehearsers;
+ * - reid (role Reader): Rehearsers;
+ * - olga (role Tester): nothing.
  */
 export function aRehearsingServer(environmentName: 'Production' | 'Development', switching: SwitchingOptions = {}, audit = new RecordedAudit()):
     { server: ArcServer; audit: RecordedAudit; handled: string[] } {
     const memory = new InMemoryAvailability();
+    for (const user of ['tess', 'dave', 'reid']) memory.grantToUser(user, 'Rehearsers');
+    memory.grantToUser('tess', 'Testers');
     const handled: string[] = [];
     const server = new ArcServer({
         environmentName,
         generatedApis: { segmentsToSkipForRoute: 0 },
-        rehearsals: [{ name: 'Staging', description: 'Against the partners\' test systems', grants: ['Plus'], suspends: ['Fleet/Billing'] }],
+        rehearsals: [{ name: 'Staging', description: 'Against the partners\' test systems', grants: ['Plus'], suspends: ['Fleet/Billing'],
+            availableFor: availableFor('Rehearsers'), authorize: 'RehearsalUsers',
+            overrides: { permission: 'narrow', availableFor: availableFor('Testers'), authorize: 'RehearsalUsers' } }, { name: 'Demo' }],
+        authorizationPolicies: { RehearsalUsers: principal => principal.roles.includes('Tester') || principal.roles.includes('Developer') },
         switching,
         audit,
         availability: { audienceSource: memory, suspensionSource: memory,
-            definition: { audiences: [{ name: 'Preview' }, { name: 'Plus', description: 'The paid plan' }] } },
+            definition: { audiences: [{ name: 'Preview' }, { name: 'Plus', description: 'The paid plan' }, { name: 'Rehearsers' }, { name: 'Testers' }] } },
         authentication: [request => {
             const user = request.headers.get('x-test-user');
             return user ? { status: AuthenticationStatus.Authenticated, principal: { id: user, isAuthenticated: true,

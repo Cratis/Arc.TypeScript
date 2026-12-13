@@ -139,6 +139,7 @@ A body larger than `hosting.maxBodyBytes`, measured by `Content-Length` or while
 | --- | --- | --- |
 | `authentication`, `authenticationSchemes` | `[]` / `{}` | Ordered and named handlers; see [Authentication](../core/authentication.md). |
 | `authorizationPolicies` | `{}` | Named authorization rules, also registered through `addAuthorizationPolicy`. |
+| `forwardedIdentity` | Off | `Cratis:Arc:ForwardedIdentity`: `Enabled`, `Audience` and `Keys` (`KeyId`, `SecretBase64`) verify AuthProxy's signed forwarded identity; see [Signed forwarded identity](../identity/signed-forwarded-identity.md). |
 | `nativePrincipal` | `false` | Accept a host-verified principal, never a caller-supplied header; see [Native principal](../hosts/native-principal.md). |
 | `identityDetails` | None | Registers `/.cratis/me`; see [Identity](../identity/index.md). |
 | `developmentUsers`, `developmentTenants` | None | Code-only fixture discovery providers; require `development: true`, independently of endpoint access. |
@@ -147,7 +148,7 @@ A body larger than `hosting.maxBodyBytes`, measured by `Content-Length` or while
 | `introspection.requireAuthentication` | Unset | Anonymous only in Development. `false` opts out; `true` requires authentication everywhere and fails startup without authentication configured. |
 | `introspection.roles` | None | Comma-separated nonempty roles, any one of which grants access. Implies authentication; cannot be combined with `requireAuthentication: false`. |
 | `rehearsals` | None | Code-only declared rehearsals, also declared through `addRehearsal`; see [Rehearsals](../rehearsals.md). |
-| `switching` | Everything off | `Cratis:Arc:Switching`: `AllowRehearsalSwitching`, `RehearsalRoles`, `OverridePermission`, `OverrideRoles` and `AllowTenantSwitching` decide what callers may switch outside Development; `switching.policy` is code-only. See [Rehearsals](../rehearsals.md#select-a-rehearsal-per-request). |
+| `switching` | Everything off | `Cratis:Arc:Switching`: `AllowRehearsalSwitching` and `AllowTenantSwitching` decide what callers may switch outside Development; who may select each rehearsal is declared on it, and `switching.policy` is code-only. See [Rehearsals](../rehearsals.md#select-a-rehearsal-per-request). |
 | `audit` | `LoggingAudit` | Code-only destination for audited switching and override use; see [Rehearsals](../rehearsals.md#audit). |
 
 ## A note on CORS
