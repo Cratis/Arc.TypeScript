@@ -6,6 +6,7 @@ import { bindRequestTransport } from '../../../../http/requestTransport.js';
 import { ForwardedIdentityHopAdmission } from '../../hop/ForwardedIdentityHopAdmission.js';
 import type { ForwardedIdentityOptions } from '../../ForwardedIdentityOptions.js';
 import { signedForwardedIdentity, type ForwardedIdentityVerifierSettings } from '../../signedForwardedIdentity.js';
+import type { ForwardedIdentityPersonDirectory } from '../../v2/ForwardedIdentityPersonDirectory.js';
 import type { ForwardedIdentityV2Options } from '../../v2/ForwardedIdentityV2Options.js';
 
 // An independent ES256 signer, written from the published v2 wire contract, with a throwaway key per run.
@@ -86,9 +87,16 @@ export function v2Request(signing: V2Signing = {}, sent: Sent = {}): Request {
     return request;
 }
 
+/** The persisted person the signer's subject is linked to. */
+export const person = 'person-test';
+
+/** A person directory that links only the signer's account. */
+export const personDirectory: ForwardedIdentityPersonDirectory = account =>
+    account.issuer === realmIssuer && account.subject === subject ? person : undefined;
+
 /** The v2 options of the signer's audience, key and realm issuer, with a process-local nonce store of its own. */
 export const v2Options = (extra: Partial<ForwardedIdentityV2Options> = {}): ForwardedIdentityV2Options => ({
-    audience: 'orders-api', realmIssuer, keys: [{ keyId: 'k1', publicKeyPem }], nonceStore: 'process-local', ...extra
+    audience: 'orders-api', realmIssuer, keys: [{ keyId: 'k1', publicKeyPem }], nonceStore: 'process-local', personDirectory, ...extra
 });
 
 /** A v2-only verifier at the signer's time. */

@@ -13,6 +13,11 @@ export interface ForwardedBearerVerification {
     readonly accountKey: { readonly issuer: string; readonly subject: string };
     /** The caller the request runs for. Only the bearer's own verifier builds it; the envelope never does. */
     readonly principal: Principal;
+    /**
+     * The tenant the token is bound to; undefined for a tenantless token. As in Arc on .NET, the request must resolve exactly
+     * this tenant, and a tenantless token is refused on a request that resolves one.
+     */
+    readonly tenant?: string;
 }
 
 /**

@@ -41,6 +41,6 @@ export async function bindForwardedBearer(request: ForwardedIdentityV2Request, c
     try { result = await verifier?.(kind, value); }
     catch { rejectV2('credential'); }
     if (result?.kind !== kind || result.accountKey?.issuer !== (context.issuer ?? '') || result.accountKey.subject !== (context.subject ?? '') ||
-        !result.principal) rejectV2('credential');
+        !result.principal || (result.tenant !== undefined && typeof result.tenant !== 'string')) rejectV2('credential');
     return result;
 }

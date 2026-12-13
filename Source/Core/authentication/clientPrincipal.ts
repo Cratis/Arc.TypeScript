@@ -21,8 +21,9 @@ export interface ClientPrincipal {
 
 // .NET removes NameIdentifier and sub exactly; only the provider type is case-insensitive.
 const asciiLower = (value: string): string => value.replace(/[A-Z]/g, char => char.toLowerCase());
+// The person claim is set only from a verified v2 person directory lookup (ForwardedIdentityV2Claims.person).
 const reserved = (type: string): boolean => type === microsoftIdentityClaims.nameIdentifier || type === 'sub' ||
-    asciiLower(type) === microsoftIdentityClaims.provider;
+    asciiLower(type) === microsoftIdentityClaims.provider || asciiLower(type) === 'urn:cratis:arc:identity:person';
 
 /** Decode the bytes of a standard, canonically padded base64 value as strict UTF-8; undefined when it is not one. */
 export function decodeBase64Utf8(encoded: string): string | undefined {

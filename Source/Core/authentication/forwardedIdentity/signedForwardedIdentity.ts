@@ -20,7 +20,9 @@ import { ForwardedIdentityHopAdmission } from './hop/ForwardedIdentityHopAdmissi
 import { InvalidForwardedIdentityConfiguration } from './InvalidForwardedIdentityConfiguration.js';
 import { captureForwardedIdentityV2Request } from './v2/captureForwardedIdentityV2Request.js';
 import { forwardedIdentityV2Caller, type ForwardedIdentityV2CallerRefusal } from './v2/forwardedIdentityV2Caller.js';
+import { clearForwardedCallerTenant, recordForwardedCallerTenant } from './v2/ForwardedCallerTenant.js';
 import { ForwardedIdentityV2Headers } from './v2/ForwardedIdentityV2Headers.js';
+import type { ForwardedIdentityPersonDirectory } from './v2/ForwardedIdentityPersonDirectory.js';
 import type { ForwardedIdentityV2Options } from './v2/ForwardedIdentityV2Options.js';
 import { ForwardedIdentityV2PublicKey } from './v2/ForwardedIdentityV2PublicKey.js';
 import type { ForwardedIdentityV2Rejection } from './v2/ForwardedIdentityV2Rejection.js';
@@ -41,7 +43,7 @@ export interface ForwardedIdentityVerifierSettings {
      */
     readonly report?: (reason: ForwardedIdentityRejection, detail?: OnBehalfOfFailure | ForwardedIdentityV2Rejection | ForwardedIdentityV2CallerRefusal) => void;
     /**
-     * Verifies the on-behalf forwards the signed headers carry; without it, every on-behalf forward is refused. Build one
+     * Verifies the on-behalf forwards v1 and v3 signed headers carry; without it, every on-behalf forward is refused. Build one
      * with `onBehalfOfVerifier(options.onBehalfOf)`.
      */
     readonly onBehalfOf?: OnBehalfOfVerifier;
@@ -56,7 +58,7 @@ interface HmacConfiguration {
     readonly keys: ReadonlyMap<string, Promise<CryptoKey>>;
 }
 
-type V2Configuration = Omit<ForwardedIdentityV2Settings, 'tenantHeader' | 'now'>;
+type V2Configuration = Omit<ForwardedIdentityV2Settings, 'tenantHeader' | 'now'> & { readonly personDirectory: ForwardedIdentityPersonDirectory };
 
 interface Configuration {
     readonly hmac?: HmacConfiguration;
@@ -85,7 +87,7 @@ function readHmacConfiguration(options: ForwardedIdentityOptions): HmacConfigura
 }
 
 function readV2Configuration(options: ForwardedIdentityV2Options, clientCertificateRequired: boolean): V2Configuration {
-    const { audience, realmIssuer, keys, nonceStore, bearerVerifier } = options;
+    const { audience, realmIssuer, keys, nonceStore, bearerVerifier, personDirectory } = options;
     if (typeof audience !== 'string' || audience.length > 64 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(audience))
         throw new InvalidForwardedIdentityConfiguration('the v2 audience must be a lowercase slug of 1 to 64 characters, such as orders-api');
     if (typeof realmIssuer !== 'string' || !realmIssuer.trim())
@@ -102,9 +104,11 @@ function readV2Configuration(options: ForwardedIdentityV2Options, clientCertific
     if (!store) throw new InvalidForwardedIdentityConfiguration('v2 needs an explicitly selected nonce store: \'process-local\' or a ForwardedIdentityNonceStore');
     if (bearerVerifier !== undefined && typeof bearerVerifier !== 'function')
         throw new InvalidForwardedIdentityConfiguration('the v2 bearer verifier must be a function');
+    if (typeof personDirectory !== 'function')
+        throw new InvalidForwardedIdentityConfiguration('v2 needs a person directory that finds the person a verified account is linked to');
     if (!clientCertificateRequired)
         throw new InvalidForwardedIdentityConfiguration('v2 accepts identity only from an admitted client certificate: set clientCertificate.required');
-    return { audience, realmIssuer, keys: imported, nonceStore: store, bearerVerifier };
+    return { audience, realmIssuer, keys: imported, nonceStore: store, bearerVerifier, personDirectory };
 }
 
 function readConfiguration(options: ForwardedIdentityOptions): Configuration {
@@ -128,12 +132,14 @@ const carriesCredential = (request: Request, v2: boolean): boolean => [...reques
  *
  * Version 2 is ES256 over the same frames under its own domain separator, with the credential metadata headers, the forwarded
  * bearer binding and an explicitly selected nonce store, accepted only from a peer admitted by its client certificate. It never
- * covers a rehearsal. With only `v2` configured, versions 1 and 3 are refused.
+ * covers a rehearsal. As in Arc on .NET, only a forwarded bearer's verifier or a direct browser session of an account the person
+ * directory links builds a caller, and the request must resolve the tenant it was verified for; an on-behalf session is refused.
+ * With only `v2` configured, versions 1 and 3 are refused.
  *
  * A request without a forwarded credential is anonymous to it. One with a credential is authenticated by the signature or
  * not at all: there is no unsigned fallback. When client certificate admission is required, a v1 or v3 credential from a
- * peer that was not admitted is ignored, as Arc on .NET ignores it. An on-behalf forward, an actor acting on behalf of the
- * user, is verified by the `onBehalfOf` setting as Arc on .NET verifies it, and the actor becomes the principal's `actor`.
+ * peer that was not admitted is ignored, as Arc on .NET ignores it. A v1 or v3 on-behalf forward, an actor acting on behalf of
+ * the user, is verified by the `onBehalfOf` setting as Arc on .NET verifies it, and the actor becomes the principal's `actor`.
  * @throws {@link InvalidForwardedIdentityConfiguration} when the options are not valid.
  */
 export function signedForwardedIdentity(options: ForwardedIdentityOptions, settings: ForwardedIdentityVerifierSettings = {}): AuthenticationHandler {
@@ -158,9 +164,10 @@ export function signedForwardedIdentity(options: ForwardedIdentityOptions, setti
         const time = now();
         const verification = await verifyForwardedIdentityV2({ ...v2, tenantHeader: settings.tenantHeader, now: () => time }, captured.request);
         if (!verification.accepted) return reject('forwarded-identity-v2-rejected', verification.reason);
-        const caller = await forwardedIdentityV2Caller(verification, captured.request, { onBehalfOf, tenantHeader: settings.tenantHeader, now: time });
-        if ('refusal' in caller) return reject(caller.refusal === 'invalid-actor' ? 'forwarded-identity-invalid-actor' : 'forwarded-identity-v2-rejected',
-            caller.detail ?? caller.refusal);
+        const caller = await forwardedIdentityV2Caller(verification, v2.personDirectory);
+        if ('refusal' in caller) return reject('forwarded-identity-v2-rejected', caller.refusal);
+        // Tenant resolution refuses the caller unless the request resolves exactly this tenant.
+        recordForwardedCallerTenant(request, caller.tenant);
         return { status: AuthenticationStatus.Authenticated, principal: caller.principal };
     }
 
@@ -201,6 +208,7 @@ export function signedForwardedIdentity(options: ForwardedIdentityOptions, setti
 
     async function verify(request: Request): Promise<AuthenticationResult> {
         clearForwardedRehearsalProof(request);
+        clearForwardedCallerTenant(request);
         if (!carriesCredential(request, configuration.v2 !== undefined)) return { status: AuthenticationStatus.Anonymous };
         const isV2 = request.headers.get(ForwardedIdentityHeaders.signature)?.startsWith('v2.') === true;
         if (configuration.v2 && (isV2 || !configuration.hmac)) return verifyV2(request, configuration.v2);

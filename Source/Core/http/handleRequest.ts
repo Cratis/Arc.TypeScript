@@ -159,10 +159,12 @@ async function executeRequest({ server, bindings, request, native, path, operati
         // Every refused request answers the same body as Arc on .NET, commands and queries included.
         if (error instanceof RehearsalNotAllowed) return response.send({ refusal: rehearsalRefusalWireForm(error.refusal) }, 403);
         if (error instanceof TenantRequestError) {
-            if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : 'Invalid tenant request' }, error.status);
+            const refused = error.status !== 400;
+            if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : error.status === 401 ? 'Unauthorized' : 'Invalid tenant request' },
+                error.status);
             return response.send(operation.kind === 'command'
-                ? commandResult(context, error.status === 403 ? { isAuthorized: false } : { validationResults: malformed(context) })
-                : queryResult(context, error.status === 403 ? { isAuthorized: false } : { validationResults: malformed(context) }), error.status);
+                ? commandResult(context, refused ? { isAuthorized: false } : { validationResults: malformed(context) })
+                : queryResult(context, refused ? { isAuthorized: false } : { validationResults: malformed(context) }), error.status);
         }
         await logFailure(error);
         return serverFailure();

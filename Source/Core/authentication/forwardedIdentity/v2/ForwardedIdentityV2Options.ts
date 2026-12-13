@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { ForwardedBearerVerifier } from './ForwardedBearerVerifier.js';
 import type { ForwardedIdentityNonceStore } from './ForwardedIdentityNonceStore.js';
+import type { ForwardedIdentityPersonDirectory } from './ForwardedIdentityPersonDirectory.js';
 
 /** A P-256 public key AuthProxy signs v2 envelopes for this backend with. */
 export interface ForwardedIdentityV2Key {
@@ -29,4 +30,9 @@ export interface ForwardedIdentityV2Options {
     readonly nonceStore?: 'process-local' | ForwardedIdentityNonceStore;
     /** Verifies a bearer token AuthProxy forwards with the envelope; without it, a forwarded bearer is refused. */
     readonly bearerVerifier?: ForwardedBearerVerifier;
+    /**
+     * Finds the persisted person a verified account is linked to. Required, as in Arc on .NET: a direct browser session builds
+     * a caller only for a linked account, and the person's id becomes the `urn:cratis:arc:identity:person` claim.
+     */
+    readonly personDirectory?: ForwardedIdentityPersonDirectory;
 }

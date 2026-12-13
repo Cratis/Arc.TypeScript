@@ -23,6 +23,7 @@ describe('when the v2 configuration is invalid', () => {
         refusals = {
             valid: refusal(v2Options()),
             withoutNonceStore: refusal(v2Options({ nonceStore: undefined })),
+            withoutPersonDirectory: refusal(v2Options({ personDirectory: undefined })),
             withoutClientCertificate: refusal(v2Options(), { clientCertificate: undefined }),
             audience: refusal(v2Options({ audience: 'Orders API' })),
             noRealmIssuer: refusal(v2Options({ realmIssuer: ' ' })),
@@ -35,6 +36,7 @@ describe('when the v2 configuration is invalid', () => {
     });
     it('should accept a complete configuration', () => (refusals.valid === undefined).should.be.true);
     it('should refuse a missing nonce store', () => refusals.withoutNonceStore!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
+    it('should refuse a missing person directory', () => refusals.withoutPersonDirectory!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
     it('should refuse v2 without required client certificate admission', () => refusals.withoutClientCertificate!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
     it('should refuse an audience that is not a slug', () => refusals.audience!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
     it('should refuse a blank realm issuer', () => refusals.noRealmIssuer!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
