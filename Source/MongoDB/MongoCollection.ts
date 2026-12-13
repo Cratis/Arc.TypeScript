@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { QueryPagingRequired, queryPage, SortDirection } from '@cratis/arc.core';
-import type { ExecutionContext, QueryOptions, QueryPage } from '@cratis/arc.core';
+import { currentReadModelOverlay, QueryPagingRequired, queryPage, SortDirection } from '@cratis/arc.core';
+import type { ExecutionContext, QueryOptions, QueryPage, ReadModelOverlay } from '@cratis/arc.core';
 import type { Collection, Db, Document, Filter, FindOptions, Timestamp } from 'mongodb';
 import { MergedChangeStreams, type ChangeSource } from './overlays/MergedChangeStreams.js';
 import { MongoReadModelOverlay, queryStages } from './overlays/MongoReadModelOverlay.js';
@@ -17,19 +17,20 @@ const aggregateOptions = (options: Pick<FindOptions, 'collation' | 'maxTimeMS' |
         ...options?.comment !== undefined ? { comment: options.comment } : {} });
 
 /**
- * Tenant-bound model collection. The underlying driver collection remains available for writes. Work in a rehearsal reads
- * the rehearsal's read models on top of production's, through {@link MongoReadModelOverlay}.
+ * Tenant-bound model collection. The underlying driver collection remains available for writes. Work in a rehearsal, or in
+ * an overlay entered with `enterReadModelOverlay` such as a branch's, reads its read models on top of production's, through
+ * {@link MongoReadModelOverlay}; the overlay is that of the work each read runs in.
  */
 export class MongoCollection<T extends object> {
     readonly #observations = new Set<MongoObservation<unknown>>();
     readonly codec: MongoDocumentCodec<T>;
     readonly #maxObservableItems: number;
     readonly #maxPageSize: number;
-    /** The rehearsal the work reads in, on top of production; undefined in production. */
-    readonly overlay: MongoReadModelOverlay | undefined;
+    readonly #eventStoreDatabase: (namespace: string) => string | undefined;
+    #overlay?: MongoReadModelOverlay;
     constructor(readonly native: Collection<Document>, private readonly database: Db, type: new () => T,
         private readonly context: ExecutionContext, options: MongoCollectionOptions = {}) {
-        this.overlay = MongoReadModelOverlay.for(context, native, database.client, { eventStoreDatabase: options.eventStoreDatabase ?? (() => undefined) });
+        this.#eventStoreDatabase = options.eventStoreDatabase ?? (() => undefined);
         this.#maxObservableItems = options.maxObservableItems ?? 1000;
         this.#maxPageSize = options.maxPageSize ?? 100;
         this.codec = new MongoDocumentCodec(type, options.ignoreConventions, options.namingPolicy ?? defaultMongoNamingPolicy);
@@ -38,6 +39,16 @@ export class MongoCollection<T extends object> {
         if (!Number.isSafeInteger(this.#maxPageSize) || this.#maxPageSize <= 0 || this.#maxPageSize > 10000)
             throw new RangeError('maxPageSize must be between 1 and 10000');
     }
+    /** The overlay the current work reads through, on top of production; undefined in production. */
+    get overlay(): MongoReadModelOverlay | undefined { return this.overlayOf(currentReadModelOverlay(this.context)); }
+
+    private overlayOf(overlay: ReadModelOverlay): MongoReadModelOverlay | undefined {
+        if (overlay.isProduction) return undefined;
+        if (!this.#overlay?.overlay.equals(overlay))
+            this.#overlay = MongoReadModelOverlay.for(this.context, this.native, this.database.client, { eventStoreDatabase: this.#eventStoreDatabase }, overlay);
+        return this.#overlay;
+    }
+
     /** Find models matching an application-owned filter. */
     async find(filter: Filter<Document> = {}, options?: FindOptions): Promise<T[]> {
         const overlay = this.overlay;
@@ -50,8 +61,7 @@ export class MongoCollection<T extends object> {
         const document = await this.#findOne({ _id: this.codec.id(id) } as Filter<Document>);
         return document ? this.codec.deserialize(document) : null;
     }
-    async #findOne(filter: Filter<Document>): Promise<Document | null> {
-        const overlay = this.overlay;
+    async #findOne(filter: Filter<Document>, overlay = this.overlay): Promise<Document | null> {
         return retryRead(() => overlay
             ? overlay.aggregate([{ $match: filter }, { $limit: 1 }], { signal: this.context.signal }).then(documents => documents[0] ?? null)
             : this.native.findOne(filter, { signal: this.context.signal }), this.context.signal);
@@ -86,26 +96,29 @@ export class MongoCollection<T extends object> {
                 .skip(page * pageSize).limit(pageSize).toArray(), this.context.signal);
         return queryPage(documents.map(document => this.codec.deserialize(document)), total, sorting);
     }
-    /** Read a bounded snapshot for joined observation. */
-    async readForObservation(filter: Filter<Document> = {}): Promise<T[]> {
+    /**
+     * Read a bounded snapshot for joined observation.
+     * @param overlay - The overlay to read through; defaults to that of the current work.
+     */
+    async readForObservation(filter: Filter<Document> = {}, overlay: MongoReadModelOverlay | undefined = this.overlay): Promise<T[]> {
         if (this.context.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        const overlay = this.overlay;
         const documents = await retryRead(() => overlay
             ? overlay.aggregate([{ $match: filter }, { $limit: this.#maxObservableItems + 1 }], { signal: this.context.signal })
             : this.native.find(filter, { signal: this.context.signal }).limit(this.#maxObservableItems + 1).toArray(), this.context.signal);
         if (documents.length > this.#maxObservableItems) throw new RangeError('MongoDB observation exceeds maxObservableItems');
         return documents.map(document => this.codec.deserialize(document));
     }
-    private async openObservation<V>(read: () => Promise<V>, pipeline: Document[]): Promise<MongoObservation<V>> {
+    private async openObservation<V>(read: () => Promise<V>, pipeline: Document[], overlay: MongoReadModelOverlay | undefined): Promise<MongoObservation<V>> {
         const hello = await this.database.command({ hello: 1 }, { signal: this.context.signal });
         if (typeof hello.setName !== 'string' && hello.msg !== 'isdbgrid')
             throw new Error('MongoDB observe requires a replica set with change streams');
         const operationTime = (hello.operationTime ?? hello.$clusterTime?.clusterTime) as Timestamp | undefined;
         if (!operationTime) throw new Error('MongoDB observe requires an operation time from the server');
-        // In a rehearsal, a change to production, to the rehearsal's collection or to its tombstones can change the result.
-        const stream: ChangeSource = this.overlay
-            ? new MergedChangeStreams(this.overlay.watched.map((collection, index) =>
-                collection.watch<Document>(index < 2 ? pipeline : [], { startAtOperationTime: operationTime })))
+        // Through an overlay, a change to production, to a layer's collection or to a layer's tombstones can change the result.
+        const stream: ChangeSource = overlay
+            ? new MergedChangeStreams([
+                ...overlay.collections.map(collection => collection.watch<Document>(pipeline, { startAtOperationTime: operationTime })),
+                ...overlay.tombstones.map(tombstones => tombstones.watch<Document>([], { startAtOperationTime: operationTime }))])
             : this.native.watch(pipeline, { startAtOperationTime: operationTime });
         try {
             const initial = await read();
@@ -126,17 +139,19 @@ export class MongoCollection<T extends object> {
     }
     /** Open an async-iterable observation for consumers that do not use RxJS. */
     observeIterable(filter: Filter<Document> = {}): Promise<MongoObservation<T[]>> {
-        return this.openObservation(() => this.readForObservation(filter), []);
+        const overlay = this.overlay;
+        return this.openObservation(() => this.readForObservation(filter, overlay), [], overlay);
     }
     /** Open an async-iterable keyed observation for consumers that do not use RxJS. */
     observeByIdIterable(id: unknown): Promise<MongoObservation<T | null>> {
         const filter = { _id: this.codec.id(id) } as Filter<Document>;
-        const read = () => this.#findOne(filter).then(document => document ? this.codec.deserialize(document) : null);
-        return this.openObservation(read, [{ $match: { 'documentKey._id': filter._id } }]);
+        const overlay = this.overlay;
+        const read = () => this.#findOne(filter, overlay).then(document => document ? this.codec.deserialize(document) : null);
+        return this.openObservation(read, [{ $match: { 'documentKey._id': filter._id } }], overlay);
     }
-    /** The names of the collections in this collection's database whose changes can change what it reads. */
+    /** The names of the collections in this collection's database whose changes can change what the current work reads. */
     get watchedCollectionNames(): readonly string[] {
-        return this.overlay ? [this.native.collectionName, this.overlay.rehearsalCollection.collectionName] : [this.native.collectionName];
+        return this.overlay?.collections.map(collection => collection.collectionName) ?? [this.native.collectionName];
     }
     /** Refuse to join a collection from a different tenant or execution scope. */
     belongsTo(databaseName: string, context: ExecutionContext): boolean {

@@ -1,12 +1,13 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { ArcApplication, productionRehearsalContext, Rehearsals, SortDirection } from '@cratis/arc.core';
+import { ArcApplication, enterReadModelOverlay, productionRehearsalContext, ReadModelOverlay, Rehearsals, SortDirection } from '@cratis/arc.core';
 import type { ExecutionContext } from '@cratis/arc.core';
 import { Guid } from '@cratis/fundamentals';
 import { afterEach, beforeEach, describe, it, should } from 'vitest';
 import { given } from '../../given.js';
 import type { Document } from 'mongodb';
-import { mongoCollection, MongoReadModels } from '../../index.js';
+import { filter, firstValueFrom, ReplaySubject, take, timeout } from 'rxjs';
+import { mongoCollection, mongoDBWatcher, MongoReadModels } from '../../index.js';
 import type { MongoCollection } from '../../MongoCollection.js';
 import { a_replica_set } from '../given/a_replica_set.js';
 import { TaskRecord } from '../given/TaskRecord.js';
@@ -48,6 +49,7 @@ describe('when reading MongoDB read models in a rehearsal', given(a_replica_set,
             try {
                 await context.client.db(`${context.name}_acme`).dropDatabase();
                 await context.client.db(eventStore('acme~staging')).dropDatabase();
+                await context.client.db(eventStore('acme')).dropDatabase();
             } finally { await context.client.close(); }
         }
     });
@@ -69,6 +71,51 @@ describe('when reading MongoDB read models in a rehearsal', given(a_replica_set,
         (await raw.find(rehearsing(), {})).map(_ => _.title as string).sort().should.deep.equal(['a', 'b in staging', 'd']);
         (await raw.page(rehearsing(), {}, { page: 0, pageSize: 10 })).paging.totalItems.should.equal(3);
     });
+
+    it('should read a branch of production on top of production as it was at the fork point, without what the branch removed', async () => {
+        const branch = ReadModelOverlay.forBranch('abcdefghij', undefined, 10n);
+        await inScope(context.context('acme'), async tasks => {
+            // a and b were last changed before the fork; c after it, so the branch holds c's old version.
+            await tasks.native.updateMany({ _id: { $in: [tasks.codec.id(Guid.parse(a)), tasks.codec.id(Guid.parse(b))] } },
+                { $set: { __lastHandledEventSequenceNumber: 5 } });
+            await tasks.native.updateOne({ _id: tasks.codec.id(Guid.parse(c)) }, { $set: { title: 'c after the fork', __lastHandledEventSequenceNumber: 12 } });
+            await tasks.native.db.collection(`${tasks.native.collectionName}~abcdefghij`).insertMany([task(c, 'c at the fork'), task(d, 'd in the branch')]
+                .map(_ => tasks.codec.serialize(_)));
+            await context.client.db(eventStore('acme')).collection('branch-tombstones~abcdefghij')
+                .insertOne({ suffix: 'abcdefghij', container: tasks.native.collectionName, key: a });
+        });
+        (titles(await inScope(context.context('acme'), tasks => enterReadModelOverlay(branch, () => tasks.find()))))
+            .should.deep.equal(['b', 'c at the fork', 'd in the branch']);
+    });
+
+    it('should read a branch of the rehearsal on top of the rehearsal as it is now', async () => {
+        const branch = ReadModelOverlay.forBranch('abcdefghij', 'Staging', 10n);
+        await inScope(context.context('acme'), async tasks => {
+            await tasks.native.db.collection(`${tasks.native.collectionName}~staging~abcdefghij`).insertOne(tasks.codec.serialize(task(a, 'a in the branch')));
+            await context.client.db(eventStore('acme~staging')).collection('branch-tombstones~abcdefghij')
+                .insertOne({ suffix: 'staging~abcdefghij', container: tasks.native.collectionName, key: d });
+        });
+        (titles(await inScope(context.context('acme'), tasks => enterReadModelOverlay(branch, () => tasks.find()))))
+            .should.deep.equal(['a in the branch', 'b in staging']);
+    });
+
+    it('should re-read a joined observation on a removal recorded only in the rehearsal\'s tombstones', async () => {
+        const scope = application.server.services.createScope(rehearsing());
+        try {
+            const tasks = await scope.resolve(mongoCollection(TaskRecord));
+            const watcher = await scope.resolve(mongoDBWatcher);
+            const updates = new ReplaySubject<string[]>(1);
+            const subscription = watcher.observe(tasks).join(tasks).select(primary => titles(primary)).subscribe(updates);
+            try {
+                (await firstValueFrom(updates.pipe(take(1), timeout(10000)))).should.deep.equal(['a', 'b in staging', 'd']);
+                // A change stream can replay the setup's writes first; the removal shows in a later snapshot, or the read times out.
+                const next = firstValueFrom(updates.pipe(filter(snapshot => !snapshot.includes('a')), take(1), timeout(10000)));
+                await context.client.db(eventStore('acme~staging')).collection('branch-tombstones')
+                    .insertOne({ suffix: 'staging', container: tasks.native.collectionName, key: a });
+                (await next).should.deep.equal(['b in staging', 'd']);
+            } finally { subscription.unsubscribe(); }
+        } finally { await scope.dispose(); }
+    }, 30000);
 
     it('should observe a removal recorded only in the rehearsal\'s tombstones', async () => {
         const scope = application.server.services.createScope(rehearsing());
