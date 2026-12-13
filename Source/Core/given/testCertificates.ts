@@ -57,6 +57,10 @@ export interface CertificateRequest {
     readonly extendedKeyUsages?: readonly ('clientAuth' | 'serverAuth')[];
     readonly notBefore?: Date;
     readonly notAfter?: Date;
+    /** The path length of an authority: how many authorities may follow it towards a leaf. */
+    readonly pathLength?: number;
+    /** An extra critical extension, by object identifier, with an empty value. */
+    readonly criticalExtension?: string;
 }
 
 const usages = { clientAuth: '1.3.6.1.5.5.7.3.2', serverAuth: '1.3.6.1.5.5.7.3.1' };
@@ -64,8 +68,10 @@ const usages = { clientAuth: '1.3.6.1.5.5.7.3.2', serverAuth: '1.3.6.1.5.5.7.3.1
 /** Generate a certificate, an authority or a leaf, signed by its issuer. */
 export function testCertificate(request: CertificateRequest): TestCertificate {
     const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const extensions = [extension('2.5.29.19', true, request.authority ? sequence(tlv(0x01, Buffer.from([0xff]))) : sequence())];
+    const pathLength = request.pathLength === undefined ? [] : [integer(Buffer.from([request.pathLength]))];
+    const extensions = [extension('2.5.29.19', true, request.authority ? sequence(tlv(0x01, Buffer.from([0xff])), ...pathLength) : sequence())];
     extensions.push(extension('2.5.29.15', true, request.authority ? bits(Buffer.from([0x06]), 1) : bits(Buffer.from([0x80]), 7)));
+    if (request.criticalExtension) extensions.push(extension(request.criticalExtension, true, sequence()));
     const extended = request.extendedKeyUsages ?? (request.authority ? [] : ['clientAuth']);
     if (extended.length) extensions.push(extension('2.5.29.37', false, sequence(...extended.map(usage => oid(usages[usage])))));
     if (request.dnsNames?.length) extensions.push(extension('2.5.29.17', false, sequence(...request.dnsNames.map(dns => tlv(0x82, Buffer.from(dns, 'ascii'))))));

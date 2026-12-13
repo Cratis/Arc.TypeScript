@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { createHash, X509Certificate } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { meetsCertificateConstraints } from './certificateConstraints.js';
 import type { ForwardedIdentityClientCertificateOptions } from './ForwardedIdentityClientCertificateOptions.js';
 import { ForwardedIdentityHopAdmission } from './ForwardedIdentityHopAdmission.js';
 
@@ -130,7 +131,7 @@ export class ForwardedIdentityClientCertificateTrust {
             if (!issuer || now < validFrom(issuer) || now > validTo(issuer)) break;
             chain.push(issuer);
             if (issuer.checkIssued(issuer)) {
-                trusted = chain.every(allowsClientAuthentication);
+                trusted = chain.every(allowsClientAuthentication) && meetsCertificateConstraints(chain);
                 break;
             }
             current = issuer;
