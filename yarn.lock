@@ -494,17 +494,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@cratis/fundamentals@npm:7.38.0":
+"@cratis/fundamentals@npm:7.38.0, @cratis/fundamentals@npm:^7.19.8":
   version: 7.38.0
   resolution: "@cratis/fundamentals@npm:7.38.0"
   checksum: 10c0/cf1c70b97ce70944e0770aaca90504cac375c706a7bd8d8567f85de6cb203ad4f34232a6ce2c9c8db96f2f2d8420078f750c4a36509a43bb134e4fe051cb3b3b
-  languageName: node
-  linkType: hard
-
-"@cratis/fundamentals@npm:^7.19.8":
-  version: 7.22.0
-  resolution: "@cratis/fundamentals@npm:7.22.0"
-  checksum: 10c0/b02a3f62a8242e3471b2539907c6d96ac95fd75e36d4ab0904ae69ac83ffad645beff6f7e9978dcc622322c4f8b90d3ce9d29c6cd35c5be1846ac22b2d8c5f2b
   languageName: node
   linkType: hard
 
