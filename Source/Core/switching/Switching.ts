@@ -7,7 +7,8 @@ import { RehearsalRefusal } from '../rehearsals/RehearsalRefusal.js';
 import type { RehearsalResolution } from '../rehearsals/RehearsalResolution.js';
 import type { Rehearsals } from '../rehearsals/Rehearsals.js';
 import { RehearsalTrust } from '../rehearsals/RehearsalTrust.js';
-import type { AvailabilityOverridePermission } from './AvailabilityOverridePermission.js';
+import { parseAvailabilityOverridePermission, type AvailabilityOverridePermission } from './AvailabilityOverridePermission.js';
+import type { ForwardedRehearsalProof } from '../authentication/forwardedIdentity/ForwardedRehearsalProof.js';
 import { roleSwitchingPolicy } from './roleSwitchingPolicy.js';
 import type { SwitchingOptions } from './SwitchingOptions.js';
 import type { SwitchingPolicy } from './SwitchingPolicy.js';
@@ -19,17 +20,21 @@ function header(headers: Headers, name: string): string | undefined {
 }
 
 /**
- * Applies the rehearsal trust rules of a host that verifies no forwarded identity proof:
+ * Applies the rehearsal trust rules:
+ * - Under a verified version 3 forwarded identity proof, the rehearsal, the overrides and the permission it covers are used:
+ *   AuthProxy confirmed them with the application.
  * - On a Development host, the rehearsal and overrides headers are accepted directly, with the override permission `widen`.
+ * - Behind a verifier of forwarded identity (`forwardedIdentity`), a rehearsal no proof covers is refused as not proven.
  * - On any other host, the application lock (`allowRehearsalSwitching`) and the switching policy decide for the caller.
  *
  * A rehearsal that is asked for and not allowed is refused, never silently ignored. Overrides the caller may not apply are
- * dropped. The `x-cratis-branch` and `x-cratis-availability-override-permission` headers are never read.
+ * dropped. The `x-cratis-branch` header is never read, and `x-cratis-availability-override-permission` only through a proof.
  */
 export class Switching {
     readonly policy: SwitchingPolicy;
 
-    constructor(readonly rehearsals: Rehearsals, readonly options: SwitchingOptions = {}, readonly development = false) {
+    constructor(readonly rehearsals: Rehearsals, readonly options: SwitchingOptions = {}, readonly development = false,
+        readonly forwardedIdentity = false) {
         this.policy = options.policy ?? roleSwitchingPolicy(options);
     }
 
@@ -39,13 +44,16 @@ export class Switching {
     }
 
     /** Decide the rehearsal and overrides a request may use. */
-    async resolve(headers: Headers, principal: Principal | undefined): Promise<RehearsalResolution> {
+    async resolve(headers: Headers, principal: Principal | undefined, proof?: ForwardedRehearsalProof): Promise<RehearsalResolution> {
         const requested = header(headers, RehearsalHeaders.rehearsal);
         const overrides = header(headers, RehearsalHeaders.availabilityOverrides);
         if (requested !== undefined && !isValidRehearsalName(requested)) return { accepted: false, refusal: RehearsalRefusal.Malformed };
+        if (proof) return this.#proven(proof);
         const rehearsal = requested === undefined ? undefined : this.rehearsals.get(requested);
         if (requested !== undefined && !rehearsal) return { accepted: false, refusal: RehearsalRefusal.Undeclared };
         if (this.development) return { accepted: true, rehearsal, overrides, overridePermission: 'widen', trust: RehearsalTrust.Development };
+        if (this.forwardedIdentity) return rehearsal ? { accepted: false, refusal: RehearsalRefusal.NotProven }
+            : { accepted: true, overridePermission: 'none', trust: RehearsalTrust.Default };
         if (rehearsal) {
             if (this.options.allowRehearsalSwitching !== true) return { accepted: false, refusal: RehearsalRefusal.SwitchingNotAllowed };
             if (!await this.policy.canSelectRehearsal(principal, rehearsal)) return { accepted: false, refusal: RehearsalRefusal.NotPermitted };
@@ -74,6 +82,14 @@ export class Switching {
         const selectable = await this.selectable(principal);
         const rehearsal: SwitchingState = !declared ? 'fixed' : selectable.rehearsals.length > 0 ? 'selectable' : 'not-allowed';
         return { tenant, rehearsal, user, overrides: selectable.overridePermission };
+    }
+
+    #proven(proof: ForwardedRehearsalProof): RehearsalResolution {
+        const rehearsal = proof.rehearsal === undefined ? undefined : this.rehearsals.get(proof.rehearsal);
+        if (proof.rehearsal !== undefined && !rehearsal) return { accepted: false, refusal: RehearsalRefusal.Undeclared };
+        const overridePermission = parseAvailabilityOverridePermission(proof.permission) ?? 'none';
+        return { accepted: true, rehearsal, overrides: overridePermission === 'none' ? undefined : proof.overrides, overridePermission,
+            trust: rehearsal || proof.overrides ? RehearsalTrust.Proof : RehearsalTrust.Default };
     }
 
     async #permissionFor(principal: Principal | undefined): Promise<AvailabilityOverridePermission> {

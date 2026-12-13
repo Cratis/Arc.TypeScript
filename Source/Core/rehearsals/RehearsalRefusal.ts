@@ -7,6 +7,8 @@ export enum RehearsalRefusal {
     Malformed = 'Malformed',
     /** The application does not declare the rehearsal. */
     Undeclared = 'Undeclared',
+    /** The host verifies forwarded identity and no version 3 proof covers the rehearsal header. */
+    NotProven = 'NotProven',
     /** The application does not allow rehearsal switching. */
     SwitchingNotAllowed = 'SwitchingNotAllowed',
     /** The switching policy does not allow the caller to select the rehearsal. */

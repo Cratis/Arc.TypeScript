@@ -4,6 +4,7 @@ export { AuthenticationStatus } from './AuthenticationStatus.js';
 export type { AuthenticationHandler } from './AuthenticationHandler.js';
 export type { AuthenticationResult } from './AuthenticationResult.js';
 export { microsoftIdentityPlatform, microsoftIdentityClaims } from './microsoftIdentityPlatform.js';
+export * from './forwardedIdentity/index.js';
 export { jwtBearer } from './jwtBearer.js';
 export type { JwtBearerOptions } from './jwtBearer.js';
 export { ClaimsTransformationStatus, transformed, transformationFailed } from './ClaimsTransformation.js';

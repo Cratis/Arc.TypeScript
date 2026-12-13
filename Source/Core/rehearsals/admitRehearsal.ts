@@ -15,6 +15,7 @@ import { isElevatedRehearsalContext, type RehearsalContext } from './RehearsalCo
 import type { AcceptedRehearsal } from './RehearsalResolution.js';
 import { RehearsalNotAllowed } from './RehearsalNotAllowed.js';
 import { RehearsalTrust } from './RehearsalTrust.js';
+import { forwardedRehearsalProofOf } from '../authentication/forwardedIdentity/ForwardedRehearsalProof.js';
 
 /** What admitting a request into its rehearsal needs from the server. */
 export interface RehearsalAdmissionHost {
@@ -44,7 +45,8 @@ async function decode(host: RehearsalAdmissionHost, resolution: AcceptedRehearsa
 async function audit(host: RehearsalAdmissionHost, admitted: RehearsalContext, context: ExecutionContext): Promise<void> {
     const subject = auditSubjectOf(context.principal);
     const rehearsal = admitted.rehearsal?.name;
-    if (rehearsal !== undefined && admitted.trust !== RehearsalTrust.Default)
+    // AuthProxy's confirmation was audited by the application when the caller selected the rehearsal.
+    if (rehearsal !== undefined && (admitted.trust === RehearsalTrust.Development || admitted.trust === RehearsalTrust.Policy))
         await recordAudit(host.audit, { action: AuditAction.NonDefaultContextAccepted, subject, tenant: context.tenantId, rehearsal,
             detail: admitted.trust }, host.options, context.correlationId);
     if (!isEmptyAvailabilityOverrides(admitted.overrides))
@@ -59,7 +61,7 @@ async function audit(host: RehearsalAdmissionHost, admitted: RehearsalContext, c
  * @throws {@link RehearsalNotAllowed} when the request asks for a rehearsal it may not run in.
  */
 export async function admitRehearsal(host: RehearsalAdmissionHost, request: Request, context: ExecutionContext): Promise<RehearsalContext> {
-    const resolution = await host.switching.resolve(request.headers, context.principal);
+    const resolution = await host.switching.resolve(request.headers, context.principal, forwardedRehearsalProofOf(request));
     if (!resolution.accepted) {
         await report(host, `A request asked for a rehearsal it may not run in and was refused: ${resolution.refusal}`, context.correlationId);
         throw new RehearsalNotAllowed(resolution.refusal);

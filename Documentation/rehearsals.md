@@ -73,7 +73,7 @@ Commands, queries and services read the context of the request with `currentRehe
 
 ### Behind AuthProxy
 
-AuthProxy strips the rehearsal and override headers from callers, confirms a selection against `GET /.cratis/rehearsals/selectable`, and writes `x-cratis-rehearsal` itself. Arc on .NET trusts what AuthProxy writes when its forwarded identity proof (version 3) covers it. **Arc for TypeScript does not verify forwarded identity proofs.** It applies the same switching policy to every request, so the request runs in the rehearsal only when the policy also allows the forwarded principal. Arc for TypeScript never reads `x-cratis-availability-override-permission`: the override permission always comes from the policy.
+AuthProxy strips the rehearsal and override headers from callers, confirms a selection against `GET /.cratis/rehearsals/selectable`, and writes `x-cratis-rehearsal` itself. With [`forwardedIdentity`](identity/signed-forwarded-identity.md) configured, Arc verifies AuthProxy's signature and runs a request in a rehearsal only when a version 3 proof covers it, with the overrides and the permission the proof covers. A rehearsal header no proof covers is refused with 403. Without `forwardedIdentity`, Arc cannot tell what AuthProxy wrote from what a caller sent, so it applies the switching policy to every request outside Development.
 
 ## Configuration per rehearsal
 

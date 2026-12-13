@@ -7,6 +7,8 @@ export enum RehearsalTrust {
     Default = 'Default',
     /** The host runs in Development, where tooling may select a rehearsal and send overrides directly. */
     Development = 'Development',
+    /** A verified version 3 forwarded identity proof covers the rehearsal and overrides: AuthProxy confirmed them. */
+    Proof = 'Proof',
     /** The application's switching policy allowed the caller. */
     Policy = 'Policy'
 }

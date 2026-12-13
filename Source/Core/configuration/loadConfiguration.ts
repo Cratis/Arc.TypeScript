@@ -33,8 +33,17 @@ const introspection = z.object({ enabled: boolean.optional(), requireAuthenticat
 const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional(),
     rehearsalRoles: z.string().optional(), overrideRoles: z.string().optional(),
     overridePermission: z.preprocess(value => typeof value === 'string' ? value.toLowerCase() : value, z.enum(['none', 'narrow', 'widen'])).optional() });
+// Environment variables bind an array as a section keyed by index (`Keys__0__KeyId`).
+const indexed = (value: unknown): unknown => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const entries = Object.entries(value);
+    if (!entries.every(([key]) => /^(0|[1-9]\d*)$/.test(key))) return value;
+    return entries.sort(([left], [right]) => Number(left) - Number(right)).map(([, item]) => item);
+};
+const forwardedIdentity = z.object({ enabled: boolean.optional(), audience: z.string().optional(),
+    keys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), secretBase64: z.string() }))).optional() });
 const arc = z.object({ development: boolean.optional(), exposeExceptionDetails: boolean.optional(),
-    introspection: introspection.optional(), switching: switching.optional(),
+    introspection: introspection.optional(), switching: switching.optional(), forwardedIdentity: forwardedIdentity.optional(),
     correlationId: z.object({ httpHeader: z.string().min(1).optional() }).optional(), tenancy: tenancy.optional(),
     generatedApis: generatedApis.optional(), query: query.optional(), hosting: hosting.optional() });
 const chronicle = z.object({ connectionString: z.string().min(1).optional(), eventStore: z.string().min(1).optional() });
@@ -56,6 +65,7 @@ const names: Record<string, string> = {
     introspection: 'introspection', enabled: 'enabled', switching: 'switching', allowtenantswitching: 'allowTenantSwitching',
     allowrehearsalswitching: 'allowRehearsalSwitching', rehearsalroles: 'rehearsalRoles', overridepermission: 'overridePermission',
     overrideroles: 'overrideRoles', requireauthentication: 'requireAuthentication', roles: 'roles',
+    forwardedidentity: 'forwardedIdentity', audience: 'audience', keys: 'keys', keyid: 'keyId', secretbase64: 'secretBase64',
     tenancy: 'tenancy', query: 'query', hosting: 'hosting', httpheader: 'httpHeader',
     resolvertype: 'resolverType', basedomain: 'baseDomain', queryparameter: 'queryParameter', claimtype: 'claimType',
     fixedtenantid: 'fixedTenantId', developmenttenantid: 'fixedTenantId', required: 'required',
@@ -107,7 +117,8 @@ function warnUnknown(root: Section, logger?: (error: unknown, correlationId: str
         if (!isSection(section)) continue;
         for (const key of Object.keys(section)) if (!keys.includes(key)) logger(new Error(`Unknown Cratis configuration key: Cratis:${name}:${key}`), '');
         if (name !== 'Arc') continue;
-        const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching };
+        const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching,
+            forwardedIdentity };
         for (const [nested, childSchema] of Object.entries(nestedSections)) {
             const child = section[nested];
             if (!isSection(child)) continue;

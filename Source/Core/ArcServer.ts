@@ -107,7 +107,8 @@ export class ArcServer {
         this.#identitySchema = validated.identitySchema;
         this.observableLimits = validated.observableLimits;
         this.discoveryAccess = resolveDiscoveryAccess(this.options);
-        this.switching = new Switching(new Rehearsals(options.rehearsals), options.switching, isDevelopmentEnvironment(options));
+        this.switching = new Switching(new Rehearsals(options.rehearsals), options.switching, isDevelopmentEnvironment(options),
+            options.forwardedIdentity?.enabled === true);
         this.audit = options.audit ?? new LoggingAudit();
         this.#ownsServices = !(options.services instanceof ServiceRegistry);
         this.services = options.services instanceof ServiceRegistry ? options.services : new ServiceRegistry(options.services);

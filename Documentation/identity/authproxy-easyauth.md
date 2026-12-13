@@ -8,6 +8,10 @@ description: Run microsoftIdentityPlatform only behind a sanitizing authenticati
 
 Use `microsoftIdentityPlatform()` when AuthProxy or Azure App Service EasyAuth authenticates the caller **before** forwarding the request to Arc. Arc consumes the forwarded principal; it does not verify a token, contact the provider, or validate a login session in this handler. No separate Arc provider SDK is needed.
 
+:::tip[Prefer signed forwarding]
+When AuthProxy signs the identity it forwards, configure [`forwardedIdentity`](signed-forwarded-identity.md) instead: Arc then verifies the signature, and does not depend on the network alone.
+:::
+
 :::danger[Base64 is not authentication]
 An attacker who reaches this handler directly can construct a principal and grant themselves roles. Removing reserved claims inside the payload does **not** make caller-supplied principal headers safe.
 :::
@@ -103,6 +107,7 @@ The repository specs exercise the handler, reserved claims, role authorization, 
 
 ## Related
 
+- [Verify AuthProxy's signed forwarded identity](signed-forwarded-identity.md) when AuthProxy signs what it forwards
 - [Entra API bearer tokens](entra-bearer.md) when Arc, rather than a proxy, verifies the token
 - [Identity contracts](contracts.md) for `/.cratis/me` and the display cookie
 - [Observable transport authentication](observable-authentication.md)
