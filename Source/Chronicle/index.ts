@@ -28,4 +28,8 @@ export { ChronicleAudit, anonymousAuditEventSource, auditEventFor } from './audi
 export { AvailabilityOverridesUsed, NonDefaultContextAccepted, RehearsalRevalidationRefused, RehearsalSelectionConfirmed,
     RehearsalSelectionRefused } from './auditing/AuditEvents.js';
 export { ChronicleRehearsals } from './rehearsals/ChronicleRehearsals.js';
+export { ChronicleBranches } from './rehearsals/ChronicleBranches.js';
+export type { ChronicleBranchStores } from './rehearsals/ChronicleBranches.js';
+export { BranchCannotStartInABranch } from './rehearsals/BranchCannotStartInABranch.js';
+export { branchReadModelOverlay, branchSuffixFor } from './rehearsals/branchReadModelOverlay.js';
 export { RehearsalNamespaces, TenantIdIsNotAValidNamespace } from './rehearsals/RehearsalNamespaces.js';

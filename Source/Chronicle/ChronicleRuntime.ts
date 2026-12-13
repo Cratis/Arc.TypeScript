@@ -53,6 +53,11 @@ export class ChronicleRuntime {
         return this.#client.getEventStore(this.options.eventStore, RehearsalNamespaces.productionFor(tenantId));
     }
 
+    /** Resolves the event store in a namespace, such as the production namespace of a rehearsal or branch the work runs in. */
+    getStoreIn(namespace: string): Promise<IEventStore> {
+        return this.#client.getEventStore(this.options.eventStore, namespace);
+    }
+
     /** The registration of the application's rehearsals with Chronicle. */
     get rehearsals(): ChronicleRehearsals { return this.#rehearsals; }
 

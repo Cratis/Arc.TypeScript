@@ -40,8 +40,12 @@ const indexed = (value: unknown): unknown => {
 };
 const forwardedIdentity = z.object({ enabled: boolean.optional(), audience: z.string().optional(),
     keys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), secretBase64: z.string() }))).optional() });
+const onBehalfOf = z.object({ enabled: boolean.optional(), issuer: z.string().optional(), audience: z.string().optional(),
+    service: z.string().optional(), clockSkewSeconds: integer(0).optional(),
+    signingKeys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), publicKeyPem: z.string() }))).optional() });
 const arc = z.object({ development: boolean.optional(), exposeExceptionDetails: boolean.optional(),
     introspection: introspection.optional(), switching: switching.optional(), forwardedIdentity: forwardedIdentity.optional(),
+    onBehalfOf: onBehalfOf.optional(),
     correlationId: z.object({ httpHeader: z.string().min(1).optional() }).optional(), tenancy: tenancy.optional(),
     generatedApis: generatedApis.optional(), query: query.optional(), hosting: hosting.optional() });
 const chronicle = z.object({ connectionString: z.string().min(1).optional(), eventStore: z.string().min(1).optional() });
@@ -63,6 +67,8 @@ const names: Record<string, string> = {
     introspection: 'introspection', enabled: 'enabled', switching: 'switching', allowtenantswitching: 'allowTenantSwitching',
     allowrehearsalswitching: 'allowRehearsalSwitching', requireauthentication: 'requireAuthentication', roles: 'roles',
     forwardedidentity: 'forwardedIdentity', audience: 'audience', keys: 'keys', keyid: 'keyId', secretbase64: 'secretBase64',
+    onbehalfof: 'onBehalfOf', issuer: 'issuer', service: 'service', clockskewseconds: 'clockSkewSeconds', signingkeys: 'signingKeys',
+    publickeypem: 'publicKeyPem',
     tenancy: 'tenancy', query: 'query', hosting: 'hosting', httpheader: 'httpHeader',
     resolvertype: 'resolverType', basedomain: 'baseDomain', queryparameter: 'queryParameter', claimtype: 'claimType',
     fixedtenantid: 'fixedTenantId', developmenttenantid: 'fixedTenantId', required: 'required',
@@ -115,7 +121,7 @@ function warnUnknown(root: Section, logger?: (error: unknown, correlationId: str
         for (const key of Object.keys(section)) if (!keys.includes(key)) logger(new Error(`Unknown Cratis configuration key: Cratis:${name}:${key}`), '');
         if (name !== 'Arc') continue;
         const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching,
-            forwardedIdentity };
+            forwardedIdentity, onBehalfOf };
         for (const [nested, childSchema] of Object.entries(nestedSections)) {
             const child = section[nested];
             if (!isSection(child)) continue;

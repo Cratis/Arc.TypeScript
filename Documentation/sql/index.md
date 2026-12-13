@@ -19,6 +19,7 @@ Your read models live in SQL tables. Every query needs the right database for th
 | Count, sort, and page in SQL | [Paging and sorting](paging.md) |
 | Announce writes and observe tenant-scoped SQL results in process | [Observe tables](observing-tables.md) |
 | Route each tenant to its own database | [Tenancy](tenancy.md) |
+| Read a rehearsal's or branch's rows over production's on PostgreSQL and SQLite, without what it removed | [Data in a rehearsal](../rehearsals.md#data-in-a-rehearsal) |
 
 ## Why Drizzle
 
@@ -31,6 +32,7 @@ Drizzle 0.45 is before 1.0. The peer dependency `^0.45.0` accepts 0.45 releases,
 - **No schema management.** `withDrizzle` never creates tables, adds columns, or runs migrations. See [Own the schema](getting-started.md#own-the-schema).
 - **Only announced in-process changes.** Opt-in `DrizzleObservation.InProcess` observes registered tables after explicit `notifyChanged` calls. Other processes and unannounced writes are invisible; host-owned outer transactions are not covered by the command completion boundary. Observed pages are eventually consistent, not atomic count-and-row snapshots. See [Observe tables](observing-tables.md). Cross-process PostgreSQL `LISTEN`/`NOTIFY` observation is a [separate mode](observing-postgresql.md).
 - **No transactions or change tracking.** There is no unit of work shared with command execution. Use a Drizzle transaction in your command when several writes must succeed together.
+- **No overlay for SQL you write.** In a rehearsal or branch, only the queries of `DrizzleReadModels` read its rows over production's. Raw SQL and queries built on the injected database read the tables they name, and MySQL tables, which Chronicle does not project into, are read as they are.
 - **One registration per application.** A second `withDrizzle` fails at build with a duplicate service. Several tenants use one registration with `databaseFactory`.
 - **No EF-only features.** Arc on .NET's Entity Framework integration also has SQL Server, spatial Point, LineString, and Polygon types, several DbContexts, and automatic concept conversion in `BaseDbContext`. None of those are part of this package.
 

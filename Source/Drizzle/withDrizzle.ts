@@ -29,6 +29,8 @@ export function withDrizzle(builder: ArcApplicationBuilder, options: DrizzleOpti
         throw new Error('Unsupported Drizzle observation mode');
     if (postgresql && options.dialect !== DrizzleDialect.PostgreSQL)
         throw new Error('PostgreSQL observation requires DrizzleDialect.PostgreSQL');
+    if (options.tombstonesDatabase !== undefined && typeof options.tombstonesDatabase !== 'function')
+        throw new Error('Drizzle tombstonesDatabase must be a function');
     if (postgresql && typeof (options.observation as { listener?: unknown }).listener !== 'function')
         throw new Error('PostgreSQL observation requires a listener factory');
     const tables = new Map<new () => object, Table>();
@@ -72,7 +74,8 @@ export function withDrizzle(builder: ArcApplicationBuilder, options: DrizzleOpti
             const tenant = scope.identity?.tenantId?.toLowerCase();
             return new DrizzleReadModels(database, table, type, options.maxPageSize, codecs.get(type)!,
                 tenant ? { notifications, tenant, signal: scope.identity?.signal,
-                    postgresql: postgresql ? await scope.resolve(PostgreSQLObservationManager) : undefined } : undefined);
+                    postgresql: postgresql ? await scope.resolve(PostgreSQLObservationManager) : undefined } : undefined,
+                undefined, undefined, scope.identity ? { context: scope.identity, tombstonesDatabase: options.tombstonesDatabase } : undefined);
         });
     }
     return builder;

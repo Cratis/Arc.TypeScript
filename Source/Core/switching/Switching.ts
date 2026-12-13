@@ -28,6 +28,8 @@ const decidesNothing: RehearsalGateEvaluator = { isAvailableTo: () => Promise.re
  * Applies the rehearsal trust rules:
  * - Under a verified version 3 forwarded identity proof, the rehearsal, the overrides and the permission it covers are used:
  *   AuthProxy confirmed them with the application.
+ * - An on-behalf session, a principal with an `actor`, is pinned: it runs in the rehearsal a proof carries, otherwise in
+ *   production, and a rehearsal or overrides it asks for without a proof are refused as not proven.
  * - On a Development host, the rehearsal and overrides headers are accepted directly, with the override permission `widen`.
  * - Behind a verifier of forwarded identity (`forwardedIdentity`), a rehearsal no proof covers is refused as not proven.
  * - On any other host, the application lock (`allowRehearsalSwitching`) and then the rehearsal's gates decide: availability
@@ -55,6 +57,11 @@ export class Switching {
         const overrides = header(headers, RehearsalHeaders.availabilityOverrides);
         if (requested !== undefined && !isValidRehearsalName(requested)) return { accepted: false, refusal: RehearsalRefusal.Malformed };
         if (proof) return this.#proven(proof);
+        // An on-behalf session is pinned to the rehearsal AuthProxy started it in, which only a proof carries: the actor
+        // never selects one, and without a proof the session runs in production.
+        if (caller.principal?.actor !== undefined)
+            return requested !== undefined || overrides !== undefined ? { accepted: false, refusal: RehearsalRefusal.NotProven }
+                : { accepted: true, overridePermission: 'none', trust: RehearsalTrust.Default };
         const rehearsal = requested === undefined ? undefined : this.rehearsals.get(requested);
         if (this.development) return requested !== undefined && !rehearsal ? { accepted: false, refusal: RehearsalRefusal.Undeclared }
             : { accepted: true, rehearsal, overrides, overridePermission: 'widen', trust: RehearsalTrust.Development };

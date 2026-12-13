@@ -2,8 +2,9 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { ExecutionContext } from '@cratis/arc.core';
 import { Observable } from 'rxjs';
-import type { ChangeStream, ChangeStreamDocument, Db, Document, Filter, Timestamp } from 'mongodb';
+import type { ChangeStream, ChangeStreamDocument, Collection, Db, Document, Filter, Timestamp } from 'mongodb';
 import type { MongoCollection } from './MongoCollection.js';
+import { MergedChangeStreams } from './overlays/MergedChangeStreams.js';
 
 function collectionName(change: ChangeStreamDocument<Document>): string | undefined {
     return 'ns' in change && change.ns && 'coll' in change.ns ? change.ns.coll : undefined;
@@ -46,8 +47,12 @@ export class MongoDBWatcher {
     select<R>(collections: readonly MongoCollection<object>[], filters: readonly Filter<Document>[],
         selector: (...documents: object[][]) => R): Observable<R> {
         collections.forEach(collection => this.assertCollection(collection));
-        // In a rehearsal, a change to production's or the rehearsal's collection re-reads; see the documented tombstone gap.
-        const names = new Set(collections.flatMap(collection => collection.watchedCollectionNames));
+        // Through an overlay, a change to production's collection, to a layer's collection or to a layer's tombstones re-reads.
+        // The tombstones are in the event store databases of the layers, which the database change stream does not see.
+        const overlays = collections.map(collection => collection.overlay);
+        const names = new Set(collections.flatMap((collection, index) =>
+            overlays[index]?.collections.map(layer => layer.collectionName) ?? [collection.native.collectionName]));
+        const tombstones = distinctCollections(overlays.flatMap(overlay => overlay?.tombstones ?? []));
         return new Observable(subscriber => {
             let dirty = false;
             let running = false;
@@ -59,21 +64,56 @@ export class MongoDBWatcher {
                     do {
                         dirty = false;
                         const values = await Promise.all(collections.map((collection, index) =>
-                            collection.readForObservation(filters[index])));
+                            collection.readForObservation(filters[index], overlays[index])));
                         if (!subscriber.closed && !this.#disposed) subscriber.next(selector(...values));
                     } while (dirty && !subscriber.closed && !this.#disposed);
                 } catch (error) { if (!subscriber.closed) subscriber.error(error); }
                 finally { running = false; }
             };
-            void this.listen(change => {
-                if (names.has(collectionName(change) ?? '')) { dirty = true; void read(); }
-            }, error => subscriber.error(error)).then(stop => {
-                release = stop;
-                if (subscriber.closed) stop();
+            const changed = () => { dirty = true; void read(); };
+            const failed = (error: unknown) => { if (!subscriber.closed) subscriber.error(error); };
+            const listening = this.listen(change => { if (names.has(collectionName(change) ?? '')) changed(); }, failed);
+            const watching = this.watchTombstones(tombstones, changed, failed);
+            void Promise.allSettled([listening, watching]).then(([listened, watched]) => {
+                const stops = [listened, watched].flatMap(outcome => outcome.status === 'fulfilled' ? [outcome.value] : []);
+                release = () => stops.forEach(stop => stop());
+                const failure = [listened, watched].find(outcome => outcome.status === 'rejected');
+                if (failure) { release(); failed(failure.reason); }
+                else if (subscriber.closed) release();
                 else void read();
-            }).catch(error => { if (!subscriber.closed) subscriber.error(error); });
+            });
             return () => { release?.(); };
         });
+    }
+
+    /** Watch the tombstones of the layers a joined observation reads through; they are in other databases than the read models. */
+    private async watchTombstones(tombstones: readonly Collection<Document>[], change: () => void, error: (error: unknown) => void): Promise<() => void> {
+        if (!tombstones.length) return () => undefined;
+        const operationTime = await this.operationTime();
+        const stream = new MergedChangeStreams(tombstones.map(collection => collection.watch<Document>([], { startAtOperationTime: operationTime })));
+        let stopped = false;
+        void (async () => {
+            try {
+                while (!stopped && !this.#disposed) {
+                    if (!await stream.next()) throw new Error('MongoDB change stream ended');
+                    if (!stopped) change();
+                }
+            } catch (failure) { if (!stopped && !this.#disposed) error(failure); }
+        })();
+        return () => {
+            if (stopped) return;
+            stopped = true;
+            void stream.close().catch(() => undefined);
+        };
+    }
+
+    private async operationTime(): Promise<Timestamp> {
+        const hello = await this.database.command({ hello: 1 }, { signal: this.context.signal });
+        if (typeof hello.setName !== 'string' && hello.msg !== 'isdbgrid')
+            throw new Error('MongoDB observe requires a replica set with change streams');
+        const operationTime = (hello.operationTime ?? hello.$clusterTime?.clusterTime) as Timestamp | undefined;
+        if (!operationTime) throw new Error('MongoDB observe requires an operation time from the server');
+        return operationTime;
     }
 
     private assertCollection(collection: MongoCollection<object>): void {
@@ -96,11 +136,7 @@ export class MongoDBWatcher {
 
     private async start(generation = this.#generation): Promise<void> {
         try {
-            const hello = await this.database.command({ hello: 1 }, { signal: this.context.signal });
-            if (typeof hello.setName !== 'string' && hello.msg !== 'isdbgrid')
-                throw new Error('MongoDB observe requires a replica set with change streams');
-            const operationTime = (hello.operationTime ?? hello.$clusterTime?.clusterTime) as Timestamp | undefined;
-            if (!operationTime) throw new Error('MongoDB observe requires an operation time from the server');
+            const operationTime = await this.operationTime();
             if (this.#disposed || generation !== this.#generation) return;
             if (!this.#listeners.size) { this.#opening = undefined; return; }
             const stream = this.database.watch<Document>([], { startAtOperationTime: operationTime, fullDocument: 'updateLookup' });
@@ -148,6 +184,16 @@ export class MongoDBWatcher {
         this.#listeners.clear();
         await this.stop();
     }
+}
+
+function distinctCollections(collections: readonly Collection<Document>[]): Collection<Document>[] {
+    const seen = new Set<string>();
+    return collections.filter(collection => {
+        const key = `${collection.dbName}\n${collection.collectionName}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
 }
 
 /** Join two or three tenant-scoped collections and select a live result. */

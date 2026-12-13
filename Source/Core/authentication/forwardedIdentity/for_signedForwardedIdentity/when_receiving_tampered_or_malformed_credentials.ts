@@ -41,5 +41,5 @@ describe('when receiving tampered or malformed forwarded credentials', () => {
     it('should reject a repeated signature', () => statuses.repeatedSignature!.should.equal(AuthenticationStatus.Failed));
     it('should reject a signed request without a principal name', () => statuses.missingName!.should.equal(AuthenticationStatus.Failed));
     it('should reject a principal that is not the forwarded subject', () => statuses.subjectMismatch!.should.equal(AuthenticationStatus.Failed));
-    it('should reject an on-behalf forward, which it does not verify', () => statuses.onBehalf!.should.equal(AuthenticationStatus.Failed));
+    it('should reject an on-behalf header it does not define', () => statuses.onBehalf!.should.equal(AuthenticationStatus.Failed));
 });

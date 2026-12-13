@@ -10,6 +10,8 @@
   href: authproxy-easyauth.md
 - name: Verify AuthProxy's signed forwarded identity
   href: signed-forwarded-identity.md
+- name: Act on behalf of a user
+  href: acting-on-behalf-of.md
 - name: Add roles and claims after authentication
   href: claims-transformation.md
 - name: Authenticate observable query transports

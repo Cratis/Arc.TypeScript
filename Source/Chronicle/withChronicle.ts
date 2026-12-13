@@ -23,6 +23,7 @@ import { hasProtectedReadModel } from './hasProtectedReadModel.js';
 import { chronicleArtifactActivator, chronicleArtifactActivatorEventStore } from './chronicleArtifactActivator.js';
 import { auditEventTypes } from './auditing/AuditEvents.js';
 import { ChronicleAudit } from './auditing/ChronicleAudit.js';
+import { ChronicleBranches } from './rehearsals/ChronicleBranches.js';
 
 /** Resolve the Chronicle runtime singleton outside a request. */
 async function resolveRuntime(server: ArcServer): Promise<ChronicleRuntime> {
@@ -123,6 +124,11 @@ export function withChronicle(builder: ArcApplicationBuilder, options: Partial<C
         }, registration.client ? undefined : activator, collectionName);
     });
     builder.services.addScoped(ChronicleScopedStore, async scope => new ChronicleScopedStore(await scope.resolve(ChronicleRuntime), scope));
+    builder.services.addScoped(ChronicleBranches, async scope => {
+        const [store, runtime] = [await scope.resolve(ChronicleScopedStore), await scope.resolve(ChronicleRuntime)];
+        return new ChronicleBranches({ getStore: context => store.getStore(context), getStoreIn: namespace => runtime.getStoreIn(namespace) },
+            scope.identity!);
+    });
     builder.services.addScoped(ChronicleReadModels, async scope =>
         new ChronicleReadModels(await scope.resolve(ChronicleScopedStore), scope.identity!));
     builder.services.addScoped(ChronicleReadModelForCommandResolver, async scope =>

@@ -1,8 +1,9 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { SortDirection } from '@cratis/arc.core';
+import { currentReadModelOverlay, SortDirection } from '@cratis/arc.core';
+import type { ReadModelOverlay } from '@cratis/arc.core';
 import { asc, desc, eq, getTableColumns } from 'drizzle-orm';
-import type { Column, SQL, Table } from 'drizzle-orm';
+import type { Column, SQL, Subquery, Table } from 'drizzle-orm';
 import { InvalidQuerySort, QueryPagingRequired, queryPage } from '@cratis/arc.core';
 import type { QueryOptions, QueryPage } from '@cratis/arc.core';
 import type { DrizzleDatabase } from './DrizzleDatabase.js';
@@ -12,6 +13,8 @@ import type { DrizzleChangeNotifications } from './DrizzleChangeNotifications.js
 import type { DrizzleObservationBinding } from './DrizzleObservationBinding.js';
 import { DrizzleObservable } from './DrizzleObservable.js';
 import { DrizzleObservationSession } from './DrizzleObservationSession.js';
+import { DrizzleReadModelOverlay } from './overlays/DrizzleReadModelOverlay.js';
+import type { DrizzleOverlaySettings } from './overlays/DrizzleReadModelOverlay.js';
 
 // Each Drizzle driver implements these query-builder operations and maps selected columns on execute.
 type SelectQuery = {
@@ -22,11 +25,15 @@ type SelectQuery = {
     execute(): Promise<Record<string, unknown>[]> | Record<string, unknown>[];
 };
 type ReadDatabase = {
-    select(fields: Record<string, Column>): { from(table: Table): SelectQuery };
-    $count(table: Table, filter: DrizzleFilter): PromiseLike<number> | number;
+    select(fields: Record<string, Column>): { from(table: Table | Subquery): SelectQuery };
+    $count(table: Table | Subquery, filter: DrizzleFilter): PromiseLike<number> | number;
 };
 
-/** Tenant-bound read API; this handle exposes no writer, but does not enforce database permissions. */
+/**
+ * Tenant-bound read API; this handle exposes no writer, but does not enforce database permissions. Work in a rehearsal, or in
+ * an overlay entered with `enterReadModelOverlay` such as a branch's, reads the rehearsal's or branch's rows on top of
+ * production's, through {@link DrizzleReadModelOverlay}.
+ */
 export class DrizzleReadModels<T extends object> {
     private readonly codec: DrizzleModelCodec<T>;
     private readonly keys: Column[];
@@ -35,10 +42,15 @@ export class DrizzleReadModels<T extends object> {
     #disposed = false;
     readonly #binding?: DrizzleObservationBinding;
     readonly #signal?: AbortSignal;
+    readonly #overlay?: DrizzleOverlaySettings;
+    /**
+     * @param overlay - The execution reads run for and where the removals of a rehearsal or branch are; without it, reads
+     * always read production.
+     */
     constructor(private readonly database: DrizzleDatabase, readonly table: Table, type: new () => T,
         private readonly maxPageSize = 100, codec?: DrizzleModelCodec<T>,
         notifications?: DrizzleChangeNotifications | DrizzleObservationBinding, tenant?: string,
-        signal?: AbortSignal) {
+        signal?: AbortSignal, overlay?: Omit<DrizzleOverlaySettings, 'keyValue'>) {
         this.#binding = notifications && 'notifications' in notifications ? notifications :
             notifications && tenant ? { notifications, tenant, signal } : undefined;
         this.#signal = this.#binding?.signal ?? signal;
@@ -48,7 +60,27 @@ export class DrizzleReadModels<T extends object> {
         this.keys = Object.values(this.columns).filter(column => column.primary);
         if (!this.keys.length) throw new Error('A Drizzle read model requires a primary key for stable paging');
         this.codec = codec ?? new DrizzleModelCodec(type, this.columns);
+        if (overlay) {
+            const keyName = this.keys.length === 1 ? Object.entries(this.columns).find(([, column]) => column === this.keys[0])![0] : undefined;
+            this.#overlay = { ...overlay, keyValue: key => keyName === undefined ? undefined : this.codec.keyValue(keyName, key) };
+        }
         this.#signal?.addEventListener('abort', this.abort, { once: true });
+    }
+
+    /** The overlay the current work reads through. */
+    private currentOverlay(): ReadModelOverlay | undefined {
+        return this.#overlay ? currentReadModelOverlay(this.#overlay.context) : undefined;
+    }
+
+    /** What a read selects from: the table, or the derived table of the overlay. */
+    private source(overlay: ReadModelOverlay | undefined): Promise<Table | Subquery> | Table {
+        return overlay && this.#overlay ? DrizzleReadModelOverlay.sourceFor(this.database, this.table, this.#overlay, overlay) : this.table;
+    }
+
+    private async count(filter: DrizzleFilter, overlay: ReadModelOverlay | undefined): Promise<number> {
+        const total = await this.db.$count(await this.source(overlay), filter);
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid Drizzle count');
+        return total;
     }
 
     private get db(): ReadDatabase { return this.database as ReadDatabase; }
@@ -62,9 +94,10 @@ export class DrizzleReadModels<T extends object> {
             ...this.keys.filter(key => key !== sortColumn).map(key => asc(key))];
     }
 
-    private async select(filter: DrizzleFilter, sorting: QueryOptions['sorting'], limit: number, offset = 0): Promise<T[]> {
+    private async select(filter: DrizzleFilter, sorting: QueryOptions['sorting'], limit: number, offset = 0,
+        overlay = this.currentOverlay()): Promise<T[]> {
         const order = this.order(sorting);
-        const rows = await this.db.select(this.codec.selection).from(this.table).where(filter)
+        const rows = await this.db.select(this.codec.selection).from(await this.source(overlay)).where(filter)
             .orderBy(...order).limit(limit).offset(offset).execute();
         return rows.map(row => this.codec.deserialize(row));
     }
@@ -94,8 +127,9 @@ export class DrizzleReadModels<T extends object> {
 
     /** Experimental: observe a complete small result; overflow fails instead of emitting a truncated list. */
     observe(filter?: DrizzleFilter): DrizzleObservable<T[]> {
+        const overlay = this.currentOverlay();
         return this.observeWith(async () => {
-            const items = await this.select(filter, undefined, this.maxPageSize + 1);
+            const items = await this.select(filter, undefined, this.maxPageSize + 1, 0, overlay);
             if (items.length > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true,
                 `The result exceeds the maximum of ${this.maxPageSize} items; narrow the filter, or use observePage through defineObservableQuery for paged results`);
             return items;
@@ -105,12 +139,12 @@ export class DrizzleReadModels<T extends object> {
     /** Experimental: observe a fixed SQL-sorted page. Count and rows converge after announced concurrent writes. */
     observePage(filter: DrizzleFilter, options: QueryOptions): DrizzleObservable<QueryPage<T>> {
         const { page, pageSize } = this.validatePage(options);
+        const overlay = this.currentOverlay();
         return this.observeWith(async () => {
             for (let attempt = 0; attempt < 3; attempt++) {
-                const total = await this.db.$count(this.table, filter);
-                if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid Drizzle count');
+                const total = await this.count(filter, overlay);
                 if (!options.paging && total > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
-                const items = await this.select(filter, options.sorting, pageSize, page * pageSize);
+                const items = await this.select(filter, options.sorting, pageSize, page * pageSize, overlay);
                 if (items.length === Math.min(pageSize, Math.max(0, total - page * pageSize)))
                     return queryPage(items, total, options.sorting);
             }
@@ -121,7 +155,8 @@ export class DrizzleReadModels<T extends object> {
     /** Experimental: emit null for a missing or deleted single-key row. */
     observeById(key: string): DrizzleObservable<T | null> {
         if (this.keys.length !== 1) throw new Error('Drizzle command read models require a single primary key');
-        return this.observeWith(() => this.findById(key));
+        const overlay = this.currentOverlay();
+        return this.observeWith(() => this.byId(key, overlay));
     }
 
     private readonly abort = (): void => { void this[Symbol.asyncDispose](); };
@@ -138,11 +173,11 @@ export class DrizzleReadModels<T extends object> {
     /** Return at most maxPageSize matches, never an unbounded result. */
     async find(filter: DrizzleFilter, sorting?: QueryOptions['sorting']): Promise<T[]> {
         this.order(sorting);
-        const total = await this.db.$count(this.table, filter);
-        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid Drizzle count');
+        const overlay = this.currentOverlay();
+        const total = await this.count(filter, overlay);
         if (total > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true,
             `The result exceeds the maximum of ${this.maxPageSize} items; use queryPage for paged results`);
-        return this.select(filter, sorting, this.maxPageSize);
+        return this.select(filter, sorting, this.maxPageSize, 0, overlay);
     }
 
     /** Return the first match in stable primary-key order. */
@@ -153,18 +188,22 @@ export class DrizzleReadModels<T extends object> {
     /** Find by the single declared primary key, binding a typed key for custom columns and a primitive for plain columns. */
     async findById(key: string): Promise<T | null> {
         if (this.keys.length !== 1) throw new Error('Drizzle command read models require a single primary key');
+        return this.byId(key, this.currentOverlay());
+    }
+
+    private async byId(key: string, overlay: ReadModelOverlay | undefined): Promise<T | null> {
         const column = this.keys[0]!;
         const name = Object.entries(this.columns).find(([, candidate]) => candidate === column)![0];
-        return await this.findOne(eq(column, this.codec.keyValue(name, key))) ?? null;
+        return (await this.select(eq(column, this.codec.keyValue(name, key)), undefined, 1, 0, overlay))[0] ?? null;
     }
 
     /** Push a typed predicate, count, sort and page into SQL; never load the unbounded result before paging. */
     async queryPage(filter: DrizzleFilter, options: QueryOptions): Promise<QueryPage<T>> {
         const { page, pageSize } = this.validatePage(options);
-        const total = await this.db.$count(this.table, filter);
-        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid Drizzle count');
+        const overlay = this.currentOverlay();
+        const total = await this.count(filter, overlay);
         if (!options.paging && total > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
-        const items = await this.select(filter, options.sorting, pageSize, page * pageSize);
+        const items = await this.select(filter, options.sorting, pageSize, page * pageSize, overlay);
         return queryPage(items, total, options.sorting);
     }
 }

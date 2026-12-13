@@ -13,5 +13,8 @@ export { RehearsalNotAllowed } from './RehearsalNotAllowed.js';
 export { RehearsalRefusal, rehearsalRefusalWireForm, type RehearsalRefusalWireForm } from './RehearsalRefusal.js';
 export type { AcceptedRehearsal, RefusedRehearsal, RehearsalResolution } from './RehearsalResolution.js';
 export { RehearsalRoutes } from './RehearsalRoutes.js';
+export { compositeKeyPrefix, isCompositeKey, ReadModelOverlay } from './ReadModelOverlay.js';
+export { readModelOverlaySeparator, ReadModelOverlayLayer } from './ReadModelOverlayLayer.js';
+export { currentReadModelOverlay, enterReadModelOverlay } from './readModelOverlays.js';
 export { areRehearsalGatesDeclared, Rehearsals } from './Rehearsals.js';
 export { RehearsalTrust } from './RehearsalTrust.js';

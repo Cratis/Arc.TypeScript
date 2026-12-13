@@ -5,6 +5,7 @@ import type { ExecutionContext, ServiceRegistry, ServiceScope } from '@cratis/ar
 import type { IEventStore } from '@cratis/chronicle';
 import type { ChronicleArtifacts } from './ChronicleArtifacts.js';
 import type { ChronicleRegistration } from './ChronicleOptions.js';
+import { currentEnteredBranch } from './rehearsals/enteredBranch.js';
 import { RehearsalNamespaces } from './rehearsals/RehearsalNamespaces.js';
 
 /** Where Arc's Chronicle services get the event store for an execution. ChronicleRuntime is one. */
@@ -57,8 +58,9 @@ export function currentDeliverySignal(registry: ServiceRegistry, eventStore: str
 }
 
 /**
- * @internal Store access for one Arc scope: the delivery's own store while handling a Chronicle delivery or running
- * the commands a reactor returned, otherwise the runtime's store for the execution's tenant. Resolves lazily.
+ * @internal Store access for one Arc scope: the store of a branch the work has entered, the delivery's own store while
+ * handling a Chronicle delivery or running the commands a reactor returned, otherwise the runtime's store for the
+ * execution's tenant. Resolves lazily.
  */
 export class ChronicleScopedStore implements ChronicleStoreSource {
     readonly #source: ChronicleStoreSource;
@@ -70,6 +72,15 @@ export class ChronicleScopedStore implements ChronicleStoreSource {
     get options(): ChronicleRegistration { return this.#source.options; }
     get artifacts(): ChronicleArtifacts { return this.#source.artifacts; }
     async getStore(context: ExecutionContext): Promise<IEventStore> {
+        const branch = currentEnteredBranch();
+        if (branch) {
+            // A branch is entered for one tenant's work; it never serves another tenant or event store.
+            if (branch.store.name.value !== this.#source.options.eventStore ||
+                RehearsalNamespaces.productionOf(branch.store.namespace.value) !== RehearsalNamespaces.productionFor(context.tenantId))
+                throw new Error(`The branch ${branch.store.namespace.value} of ${branch.store.name.value} cannot serve ` +
+                    `${this.#source.options.eventStore}/${context.tenantId ?? 'the default namespace'}`);
+            return branch.store;
+        }
         const delivery = this.#delivery;
         if (!delivery) return this.#source.getStore(context);
         // Fail closed rather than fall back to the runtime's client.
