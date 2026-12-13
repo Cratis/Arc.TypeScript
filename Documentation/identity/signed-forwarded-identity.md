@@ -101,6 +101,8 @@ When admission is required, every reader of forwarded identity asks it first. A 
 
 The listener must terminate TLS itself, so pass TLS through to the Node process: Express, Fastify and Hono on Node, and `runArc`, hand the socket's certificate to Arc. A TLS terminator in front cannot prove the peer by forwarding a certificate header. A Fetch-only host, such as Deno, Bun or an edge runtime, has no socket certificate, so required admission refuses every forwarded credential there.
 
+Admission and v2 load `node:crypto` and `node:fs` through `process.getBuiltinModule` when Arc starts, so the portable `@cratis/arc.core/fetch` entry imports no Node.js module. Node.js 22.3 or later, Deno and Bun provide it; on a runtime without Node.js built-in modules, Arc refuses the configuration with `InvalidForwardedIdentityConfiguration`.
+
 ## Configure v2
 
 Version 2 is signed with AuthProxy's P-256 private key; Arc holds only the public keys, so a backend cannot forge identity for another. Configure `v2` with the audience of this backend in AuthProxy's resource catalog, the realm issuer, the public keys, a nonce store and the person directory:
@@ -203,7 +205,7 @@ Version 2 does not cover the rehearsal headers, so it never proves a rehearsal, 
 ## Limits
 
 - The v1 and v3 replay memory is per process; replicas and restarts do not share it. For v2, select a fleet-wide nonce store when you run more than one replica.
-- Client certificate admission needs a Node host that terminates TLS itself.
+- Client certificate admission needs a Node host that terminates TLS itself, and Node.js 22.3 or later.
 - The signature attests identity and its bindings, not tenant membership, request-body integrity or authorization. Keep TLS between AuthProxy and Arc and restrict who can reach the backend.
 
 For v1 and v3 key rotation, add the new key first, switch AuthProxy to it, and remove the old key once its last envelope has expired: 60 seconds of lifetime plus 30 seconds of clock allowance.

@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { createHash, X509Certificate } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import type { X509Certificate } from 'node:crypto';
+import { nodeBuiltins, type NodeBuiltins } from '../nodeBuiltins.js';
 import { meetsCertificateConstraints } from './certificateConstraints.js';
 import type { ForwardedIdentityClientCertificateOptions } from './ForwardedIdentityClientCertificateOptions.js';
 import { ForwardedIdentityHopAdmission } from './ForwardedIdentityHopAdmission.js';
@@ -30,7 +30,7 @@ export function isClientCertificateAdmissionConfigured(options: ForwardedIdentit
         Array.isArray(names) && names.length > 0 && names.every(name => typeof name === 'string' && name.trim().length > 0 && !name.includes('*'));
 }
 
-function readBounded(path: string): Buffer {
+function readBounded({ closeSync, fstatSync, openSync, readSync }: NodeBuiltins['fs'], path: string): Buffer {
     const descriptor = openSync(path, 'r');
     try {
         const size = fstatSync(descriptor).size;
@@ -47,7 +47,7 @@ function readBounded(path: string): Buffer {
     } finally { closeSync(descriptor); }
 }
 
-function readAuthorities(bytes: Buffer): X509Certificate[] {
+function readAuthorities({ X509Certificate }: NodeBuiltins['crypto'], bytes: Buffer): X509Certificate[] {
     const blocks = bytes.toString('utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
     const authorities = blocks.map(block => new X509Certificate(block));
     if (authorities.length === 0 || authorities.some(authority => !authority.ca)) throw new Error('The authority bundle holds no usable authorities');
@@ -101,10 +101,12 @@ export class ForwardedIdentityClientCertificateTrust {
         this.#nextReload = this.now() + Math.max(5000, intervalMilliseconds);
         let hash = 'unavailable';
         try {
-            const bytes = readBounded(this.path);
-            hash = createHash('sha256').update(bytes).digest('hex').toUpperCase();
+            const builtins = nodeBuiltins();
+            if (!builtins) throw new Error('The runtime offers no Node.js built-in modules');
+            const bytes = readBounded(builtins.fs, this.path);
+            hash = builtins.crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
             if (hash === this.#hash) return;
-            this.#authorities = readAuthorities(bytes);
+            this.#authorities = readAuthorities(builtins.crypto, bytes);
             this.#hash = hash;
             this.#generation++;
             this.#chains.clear();

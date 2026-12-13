@@ -11,6 +11,14 @@ const refusal = (options: ForwardedIdentityClientCertificateOptions): unknown =>
     return undefined;
 };
 
+const refusalWithoutNodeBuiltins = (options: ForwardedIdentityClientCertificateOptions): unknown => {
+    const runtime = process as { getBuiltinModule?: unknown };
+    const getBuiltinModule = runtime.getBuiltinModule;
+    runtime.getBuiltinModule = undefined;
+    try { return refusal(options); }
+    finally { runtime.getBuiltinModule = getBuiltinModule; }
+};
+
 describe('when the client certificate configuration is invalid', () => {
     let refusals: Record<string, unknown>;
     beforeEach(() => {
@@ -25,7 +33,8 @@ describe('when the client certificate configuration is invalid', () => {
                 missingBundle: refusal({ ...options, trustedCertificateAuthoritiesPath: `${bundle.path}.missing` }),
                 noNames: refusal({ ...options, allowedDnsNames: [] }),
                 wildcard: refusal({ ...options, allowedDnsNames: ['*.test'] }),
-                shortInterval: refusal({ ...options, reloadIntervalSeconds: 1 })
+                shortInterval: refusal({ ...options, reloadIntervalSeconds: 1 }),
+                noNodeBuiltins: refusalWithoutNodeBuiltins(options)
             };
         } finally {
             bundle.remove();
@@ -38,4 +47,5 @@ describe('when the client certificate configuration is invalid', () => {
     it('should refuse an empty allow list', () => refusals.noNames!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
     it('should refuse a wildcard name', () => refusals.wildcard!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
     it('should refuse a reload interval under 5 seconds', () => refusals.shortInterval!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
+    it('should refuse a runtime without Node.js built-in modules', () => refusals.noNodeBuiltins!.should.be.instanceOf(InvalidForwardedIdentityConfiguration));
 });

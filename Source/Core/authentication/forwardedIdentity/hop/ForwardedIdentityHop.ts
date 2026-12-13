@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import type { NativeRequestContext } from '../../../http/NativeRequestContext.js';
 import { InvalidForwardedIdentityConfiguration } from '../InvalidForwardedIdentityConfiguration.js';
+import { nodeBuiltins } from '../nodeBuiltins.js';
 import type { ForwardedIdentityClientCertificateOptions } from './ForwardedIdentityClientCertificateOptions.js';
 import { ForwardedIdentityClientCertificateTrust, isClientCertificateAdmissionConfigured, reloadIntervalOf } from './ForwardedIdentityClientCertificateTrust.js';
 import { ForwardedIdentityHopAdmission } from './ForwardedIdentityHopAdmission.js';
@@ -26,13 +27,16 @@ export class ForwardedIdentityHop {
     get required(): boolean { return this.options?.required === true; }
 
     /**
-     * Fail when required admission cannot work: no bundle, no allow list, a wildcard, a short interval, or a bundle without authorities.
+     * Fail when required admission cannot work: no bundle, no allow list, a wildcard, a short interval, a runtime without
+     * Node.js built-in modules, or a bundle without authorities.
      * @throws {@link InvalidForwardedIdentityConfiguration}
      */
     validate(): void {
         if (!this.required) return;
         if (!isClientCertificateAdmissionConfigured(this.options!))
             throw new InvalidForwardedIdentityConfiguration('client certificate admission needs an authority bundle, DNS names without wildcards and a reload interval of at least 5 seconds');
+        if (!nodeBuiltins())
+            throw new InvalidForwardedIdentityConfiguration('client certificate admission needs a runtime with Node.js built-in modules');
         if (!this.#trust!.load(reloadIntervalOf(this.options!)))
             throw new InvalidForwardedIdentityConfiguration('the client certificate authority bundle is unavailable or invalid');
     }
