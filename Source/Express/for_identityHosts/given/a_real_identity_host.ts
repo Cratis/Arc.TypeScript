@@ -16,13 +16,22 @@ import { cert, key } from '../../../Core/given/tls-fixture.js';
 type HostName = 'Express' | 'Fastify' | 'Hono';
 export const hosts: readonly HostName[] = ['Express', 'Fastify', 'Hono'];
 
-export async function socket(port: number, secure: boolean, path: string, headers: Record<string, string> = {},
-    method = 'GET', body?: string): Promise<{
+/** A client certificate a TLS client presents. */
+export interface ClientCertificate {
+    readonly cert: string;
+    readonly key: string;
+}
+
+export async function socket(port: number, secure: boolean, path: string, headers: Record<string, string> | readonly string[] = {},
+    method = 'GET', body?: string, clientCertificate?: ClientCertificate): Promise<{
     status: number; headers: IncomingMessage['headers']; body: string
 }> {
     return new Promise((resolve, reject) => {
-        const request = (secure ? httpsRequest : httpRequest)({ host: '127.0.0.1', port, path, method, rejectUnauthorized: false, headers: body === undefined ? headers :
-            { ...headers, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } }, response => {
+        // Raw header pairs send every occurrence of a repeated header as its own line.
+        const sent = Array.isArray(headers) ? [...headers] as string[] : headers as Record<string, string>;
+        const request = (secure ? httpsRequest : httpRequest)({ host: '127.0.0.1', port, path, method, rejectUnauthorized: false, ...clientCertificate,
+            headers: body === undefined || Array.isArray(sent) ? sent :
+            { ...sent, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } }, response => {
             let body = '';
             response.setEncoding('utf8');
             response.on('data', chunk => { body += chunk; });
@@ -39,9 +48,11 @@ async function closed(server: Server): Promise<void> {
 }
 
 export async function startHost(host: HostName, arc: ArcServer | ArcApplication, options: {
-    secure?: boolean; native?: () => unknown; decorated?: boolean
+    secure?: boolean; native?: () => unknown; decorated?: boolean; requestClientCertificates?: boolean
 } = {}): Promise<{ port: number; close(): Promise<void> }> {
-    const secure = options.secure ?? false;
+    const secure = options.secure ?? options.requestClientCertificates ?? false;
+    // Arc admits the client certificate itself; the listener only asks for one.
+    const tls = { cert, key, ...options.requestClientCertificates ? { requestCert: true, rejectUnauthorized: false } : {} };
     let server: Server;
     let close: () => Promise<void>;
     if (host === 'Express') {
@@ -49,11 +60,11 @@ export async function startHost(host: HostName, arc: ArcServer | ArcApplication,
         if (options.decorated) app.use((_request, response, next) => { response.cookie('host-cache', 'present'); next(); });
         app.use(expressArc(arc, options.native as Parameters<typeof expressArc>[1]));
         if (options.decorated) app.get('/foreign', (_request, response) => response.end('other'));
-        server = secure ? httpsServer({ cert, key }, app) : httpServer(app);
+        server = secure ? httpsServer(tls, app) : httpServer(app);
         close = () => closed(server);
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     } else if (host === 'Fastify') {
-        const app = Fastify({ serverFactory: handler => secure ? httpsServer({ cert, key }, handler) : httpServer(handler) });
+        const app = Fastify({ serverFactory: handler => secure ? httpsServer(tls, handler) : httpServer(handler) });
         if (options.decorated) app.addHook('onRequest', (_request, reply, done) => { reply.header('set-cookie', 'host-cache=present; Path=/'); done(); });
         app.register(fastifyArc, { arc, native: options.native as Parameters<typeof fastifyArc>[1]['native'] });
         if (options.decorated) app.get('/foreign', async () => 'other');
@@ -72,7 +83,7 @@ export async function startHost(host: HostName, arc: ArcServer | ArcApplication,
             { secure: context.env.incoming.socket instanceof TLSSocket && context.env.incoming.socket.encrypted }));
         if (options.decorated) app.get('/foreign', context => context.text('other'));
         server = secure
-            ? serve({ fetch: app.fetch, createServer: httpsServer, serverOptions: { cert, key }, port: 0, hostname: '127.0.0.1' }) as Server
+            ? serve({ fetch: app.fetch, createServer: httpsServer, serverOptions: tls, port: 0, hostname: '127.0.0.1' }) as Server
             : serve({ fetch: app.fetch, createServer: httpServer, port: 0, hostname: '127.0.0.1' }) as Server;
         close = () => closed(server);
         if (!server.listening) await new Promise<void>(resolve => server.once('listening', resolve));

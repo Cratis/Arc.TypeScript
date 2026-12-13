@@ -38,8 +38,14 @@ const indexed = (value: unknown): unknown => {
     if (!entries.every(([key]) => /^(0|[1-9]\d*)$/.test(key))) return value;
     return entries.sort(([left], [right]) => Number(left) - Number(right)).map(([, item]) => item);
 };
+const clientCertificate = z.object({ required: boolean.optional(), trustedCertificateAuthoritiesPath: z.string().optional(),
+    allowedDnsNames: z.preprocess(indexed, z.array(z.string())).optional(), reloadIntervalSeconds: integer(5).optional() });
+const forwardedIdentityV2 = z.object({ audience: z.string().optional(), realmIssuer: z.string().optional(),
+    keys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), publicKeyPem: z.string() }))).optional(),
+    nonceStore: z.literal('process-local').optional() });
 const forwardedIdentity = z.object({ enabled: boolean.optional(), audience: z.string().optional(),
-    keys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), secretBase64: z.string() }))).optional() });
+    keys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), secretBase64: z.string() }))).optional(),
+    clientCertificate: clientCertificate.optional(), v2: forwardedIdentityV2.optional() });
 const onBehalfOf = z.object({ enabled: boolean.optional(), issuer: z.string().optional(), audience: z.string().optional(),
     service: z.string().optional(), clockSkewSeconds: integer(0).optional(),
     signingKeys: z.preprocess(indexed, z.array(z.object({ keyId: z.string(), publicKeyPem: z.string() }))).optional() });
@@ -68,7 +74,9 @@ const names: Record<string, string> = {
     allowrehearsalswitching: 'allowRehearsalSwitching', requireauthentication: 'requireAuthentication', roles: 'roles',
     forwardedidentity: 'forwardedIdentity', audience: 'audience', keys: 'keys', keyid: 'keyId', secretbase64: 'secretBase64',
     onbehalfof: 'onBehalfOf', issuer: 'issuer', service: 'service', clockskewseconds: 'clockSkewSeconds', signingkeys: 'signingKeys',
-    publickeypem: 'publicKeyPem',
+    publickeypem: 'publicKeyPem', clientcertificate: 'clientCertificate', trustedcertificateauthoritiespath: 'trustedCertificateAuthoritiesPath',
+    alloweddnsnames: 'allowedDnsNames', reloadintervalseconds: 'reloadIntervalSeconds', v2: 'v2', realmissuer: 'realmIssuer',
+    noncestore: 'nonceStore',
     tenancy: 'tenancy', query: 'query', hosting: 'hosting', httpheader: 'httpHeader',
     resolvertype: 'resolverType', basedomain: 'baseDomain', queryparameter: 'queryParameter', claimtype: 'claimType',
     fixedtenantid: 'fixedTenantId', developmenttenantid: 'fixedTenantId', required: 'required',
@@ -128,6 +136,13 @@ function warnUnknown(root: Section, logger?: (error: unknown, correlationId: str
             const allowed = Object.keys(childSchema.shape);
             for (const key of Object.keys(child)) if (!allowed.includes(key))
                 logger(new Error(`Unknown Cratis configuration key: Cratis:Arc:${nested}:${key}`), '');
+        }
+        const forwarded = section.forwardedIdentity;
+        for (const [nested, childSchema] of Object.entries({ clientCertificate, v2: forwardedIdentityV2 })) {
+            const child = isSection(forwarded) ? forwarded[nested] : undefined;
+            if (!isSection(child)) continue;
+            for (const key of Object.keys(child)) if (!Object.keys(childSchema.shape).includes(key))
+                logger(new Error(`Unknown Cratis configuration key: Cratis:Arc:forwardedIdentity:${nested}:${key}`), '');
         }
     }
 }

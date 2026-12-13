@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket';
 import fastifyPlugin from 'fastify-plugin';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ObservableHandshakeTimeoutError, prepareObservableUpgrade, serveUpgradedSocket,
-    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders, mergeVary } from '@cratis/arc.core/hosting';
+    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders, mergeVary, nodeRequestTransport } from '@cratis/arc.core/hosting';
 import type { NodeWebSocketLike } from '@cratis/arc.core/hosting';
 import type { ArcServer, NativeRequestContext } from '@cratis/arc.core';
 
@@ -43,7 +43,7 @@ class FastifyWebSocketBridge {
         try {
             const prepared = await withObservableHandshakeTimeout(async () => {
                 const supplied = await this.native?.(request);
-                const verified: NativeRequestContext = { ...supplied,
+                const verified: NativeRequestContext = { ...nodeRequestTransport(request.raw), ...supplied,
                     secure: supplied?.secure ?? (request.raw.socket instanceof TLSSocket && request.raw.socket.encrypted === true),
                     remoteAddress: supplied?.remoteAddress ?? request.raw.socket.remoteAddress };
                 const incoming = new Request(new URL(`${path}${url.search}`, 'http://arc.invalid'),

@@ -1,6 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { mergeVary } from '@cratis/arc.core/hosting';
+import { mergeVary, nodeRequestTransport } from '@cratis/arc.core/hosting';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
@@ -57,7 +57,7 @@ export function createDispatcher(server: ArcServer, prefix: string,
             if (!incoming) return reply.code(400).send();
             const result = await server.handle(incoming, async () => {
                 const verified = await native?.(request);
-                return { ...verified, remoteAddress: verified?.remoteAddress ?? request.raw.socket.remoteAddress,
+                return { ...nodeRequestTransport(request.raw), ...verified, remoteAddress: verified?.remoteAddress ?? request.raw.socket.remoteAddress,
                     secure: verified?.secure ?? (request.raw.socket instanceof TLSSocket && request.raw.socket.encrypted === true) };
             });
             if (!result) return reply.code(404).send();

@@ -6,7 +6,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { TLSSocket } from 'node:tls';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Request as ExpressRequest, Response as ExpressResponse, NextFunction, RequestHandler } from 'express';
-import { attachNodeWebSockets, mergeVary, serverOf, shutdownArcHost } from '@cratis/arc.core/hosting';
+import { attachNodeWebSockets, mergeVary, nodeRequestTransport, serverOf, shutdownArcHost } from '@cratis/arc.core/hosting';
 import type { ArcApplication, ArcServer, NativeRequestContext, ServiceRegistry } from '@cratis/arc.core';
 
 const origin = 'http://arc.invalid';
@@ -36,7 +36,7 @@ export function cratisArc(application: ArcServer | ArcApplication,
             if (body) init.duplex = 'half';
             const result = await server.handle(new Request(url, init), async () => {
                 const verified = await native?.(request);
-                return { ...verified, remoteAddress: verified?.remoteAddress ?? request.socket.remoteAddress,
+                return { ...nodeRequestTransport(request, request.originalUrl), ...verified, remoteAddress: verified?.remoteAddress ?? request.socket.remoteAddress,
                     secure: verified?.secure ?? (request.socket instanceof TLSSocket && request.socket.encrypted === true) };
             });
             if (!result) return next();

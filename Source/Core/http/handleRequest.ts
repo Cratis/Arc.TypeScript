@@ -6,6 +6,7 @@ import { observe } from '../execution/observability.js';
 import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js';
 import type { ArcServer } from '../ArcServer.js';
 import type { NativeRequestContext } from './NativeRequestContext.js';
+import { bindRequestTransport } from './requestTransport.js';
 import type { Operation } from './Operation.js';
 import type { CommandResult } from '../commands/CommandResult.js';
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
@@ -103,6 +104,7 @@ async function executeRequest({ server, bindings, request, native, path, operati
             queryResult(context, { exceptionMessages: ['An unexpected error occurred'] }), 500);
     try {
         const trustedNative = typeof native === 'function' ? await native() : native;
+        bindRequestTransport(request, trustedNative, server.forwardingHop);
         const declarations = authorizationRequirements(operation?.authorization);
         const schemes = [...new Set(declarations.flatMap(item => item.schemes ?? []))];
         const authentication = await transformClaims(server.options.nativePrincipal

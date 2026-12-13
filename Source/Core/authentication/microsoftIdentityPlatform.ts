@@ -8,6 +8,8 @@ import type { OnBehalfOfOptions } from './onBehalfOf/OnBehalfOfOptions.js';
 import { carriesOnBehalfOf, onBehalfOfVerifier } from './onBehalfOf/verifyOnBehalfForward.js';
 import { OnBehalfOfHeaders } from './onBehalfOf/OnBehalfOfHeaders.js';
 import { readClientPrincipal } from './readClientPrincipal.js';
+import { requestTransportOf } from '../http/requestTransport.js';
+import { ForwardedIdentityHopAdmission } from './forwardedIdentity/hop/ForwardedIdentityHopAdmission.js';
 
 /** How the EasyAuth header handler verifies on-behalf forwards. */
 export interface MicrosoftIdentityPlatformOptions {
@@ -29,7 +31,8 @@ const principalSchema = z.object({
 /**
  * Decode EasyAuth headers ONLY behind an ingress that removes caller-supplied x-ms-client-principal* headers.
  * Base64 is not authentication. Registration is an explicit trust decision; no header is read by default.
- * To verify headers an ingress signs, configure `forwardedIdentity` instead.
+ * To verify headers an ingress signs, configure `forwardedIdentity` instead. With `forwardedIdentity.clientCertificate.required`,
+ * the headers are read only from a peer admitted by its client certificate, as Arc on .NET reads them.
  *
  * An on-behalf forward is verified as Arc on .NET verifies it, against `options.onBehalfOf`; a request carrying either
  * on-behalf header is authenticated only when the forward passes every check, with the actor as the principal's `actor`.
@@ -40,6 +43,13 @@ export function microsoftIdentityPlatform(options: MicrosoftIdentityPlatformOpti
     const tenantHeader = options.tenantHeader ?? 'x-cratis-tenant-id';
     const now = options.now ?? (() => Math.floor(Date.now() / 1000));
     return async request => {
+        const transport = requestTransportOf(request);
+        const hop = transport?.hop() ?? ForwardedIdentityHopAdmission.NotRequired;
+        if (hop !== ForwardedIdentityHopAdmission.NotRequired && hop !== ForwardedIdentityHopAdmission.Authenticated) {
+            if ([...request.headers.keys()].some(name => name.startsWith('x-ms-client-principal') || name.startsWith('x-cratis-on-behalf')))
+                transport?.reportHop();
+            return { status: AuthenticationStatus.Anonymous };
+        }
         const id = request.headers.get('x-ms-client-principal-id');
         const name = request.headers.get('x-ms-client-principal-name');
         const encoded = request.headers.get('x-ms-client-principal');

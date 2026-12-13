@@ -33,7 +33,13 @@ export class ArcApplication extends FetchArcApplication {
             query: { ...settings.Cratis?.Arc?.query, ...code.query },
             switching: { ...settings.Cratis?.Arc?.switching, ...code.switching },
             forwardedIdentity: settings.Cratis?.Arc?.forwardedIdentity || code.forwardedIdentity
-                ? { ...settings.Cratis?.Arc?.forwardedIdentity, ...code.forwardedIdentity } : undefined,
+                ? { ...settings.Cratis?.Arc?.forwardedIdentity, ...code.forwardedIdentity,
+                    // The nested sections merge key by key too, so code can add a nonce store or bearer verifier to bound keys.
+                    ...settings.Cratis?.Arc?.forwardedIdentity?.clientCertificate || code.forwardedIdentity?.clientCertificate
+                        ? { clientCertificate: { ...settings.Cratis?.Arc?.forwardedIdentity?.clientCertificate, ...code.forwardedIdentity?.clientCertificate } }
+                        : {},
+                    ...settings.Cratis?.Arc?.forwardedIdentity?.v2 || code.forwardedIdentity?.v2
+                        ? { v2: { ...settings.Cratis?.Arc?.forwardedIdentity?.v2, ...code.forwardedIdentity?.v2 } } : {} } : undefined,
             onBehalfOf: settings.Cratis?.Arc?.onBehalfOf || code.onBehalfOf
                 ? { ...settings.Cratis?.Arc?.onBehalfOf, ...code.onBehalfOf } : undefined,
             hosting: { ...settings.Cratis?.Arc?.hosting, ...code.hosting } }, settings);

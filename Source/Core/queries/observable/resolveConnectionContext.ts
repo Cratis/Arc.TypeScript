@@ -5,6 +5,7 @@ import { serverLocalization } from '../../localization/serverLocalization.js';
 import type { ArcServer } from '../../ArcServer.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
+import { bindRequestTransport } from '../../http/requestTransport.js';
 import { Severity } from '../../validation/Severity.js';
 import { authenticate, verifiedPrincipal } from '../../authentication/authenticate.js';
 import { transformClaims } from '../../authentication/transformClaims.js';
@@ -23,6 +24,7 @@ export async function resolveConnectionContext(server: ArcServer, request: Reque
     };
     const localization = serverLocalization.get(server);
     if (localization) initial = localizedExecution(initial, localization.select(request, webSocket));
+    bindRequestTransport(request, native, server.forwardingHop);
     const authentication = await transformClaims(server.options.nativePrincipal
         ? { failed: false, principal: native?.principal === undefined ? undefined : verifiedPrincipal(native.principal) }
         : await authenticate(request, server.options.authentication ?? []), request,

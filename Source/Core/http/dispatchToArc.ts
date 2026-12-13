@@ -7,6 +7,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { TLSSocket } from 'node:tls';
 import type { ArcServer } from '../ArcServer.js';
 import type { ArcNodeOptions } from './ArcNodeOptions.js';
+import { nodeRequestTransport } from './nodeRequestTransport.js';
 
 /** Bridge a Node request to Fetch and copy the response, registering live SSE for host shutdown. */
 export async function dispatchToArc(
@@ -27,7 +28,7 @@ export async function dispatchToArc(
     if (body) init.duplex = 'half';
     const result = await server.handle(new Request(new URL(path + search, 'http://arc.invalid'), init), () => {
         const native = options.native?.(request);
-        return { ...native, remoteAddress: native?.remoteAddress ?? request.socket.remoteAddress,
+        return { ...nodeRequestTransport(request), ...native, remoteAddress: native?.remoteAddress ?? request.socket.remoteAddress,
             secure: request.socket instanceof TLSSocket && request.socket.encrypted === true };
     });
     if (!result) {
