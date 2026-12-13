@@ -9,6 +9,7 @@ import { ObservableLimits } from './queries/observable/ObservableLimits.js';
 import type { ObservableQueryOptions } from './queries/ObservableQueryOptions.js';
 import { validateTenancy } from './tenancy/validateTenancy.js';
 import { signedForwardedIdentity } from './authentication/forwardedIdentity/signedForwardedIdentity.js';
+import { onBehalfOfVerifier } from './authentication/onBehalfOf/verifyOnBehalfForward.js';
 
 function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): void {
     if (origins !== undefined && !Array.isArray(origins) && typeof origins !== 'function')
@@ -25,11 +26,13 @@ function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): voi
 /** Put the signed forwarded identity verifier first, so a forwarded credential is authenticated by its signature or not at all. */
 function withForwardedIdentity(options: ArcOptions): ArcOptions {
     if (options.forwardedIdentity?.enabled !== true) return options;
-    const report = (reason: string): void => {
-        try { options.logger?.(new Error(`A forwarded identity credential was rejected: ${reason}`), ''); }
+    const log = (message: string): void => {
+        try { options.logger?.(new Error(message), ''); }
         catch { /* A failing logger never changes authentication. */ }
     };
-    const verifier = signedForwardedIdentity(options.forwardedIdentity, { tenantHeader: options.tenancy?.httpHeader, report });
+    const report = (reason: string, detail?: string): void => log(`A forwarded identity credential was rejected: ${reason}${detail ? ` (${detail})` : ''}`);
+    const onBehalfOf = onBehalfOfVerifier(options.onBehalfOf, undefined, problem => log(`On-behalf forwarding is misconfigured: ${problem}`));
+    const verifier = signedForwardedIdentity(options.forwardedIdentity, { tenantHeader: options.tenancy?.httpHeader ?? 'x-cratis-tenant-id', report, onBehalfOf });
     return { ...options, authentication: [verifier, ...options.authentication ?? []] };
 }
 

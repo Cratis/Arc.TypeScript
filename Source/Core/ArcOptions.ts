@@ -6,6 +6,7 @@ import type { GeneratedApiOptions } from './GeneratedApiOptions.js';
 import type { AuthenticationHandler } from './authentication/AuthenticationHandler.js';
 import type { ClaimsTransformation } from './authentication/ClaimsTransformation.js';
 import type { ForwardedIdentityOptions } from './authentication/forwardedIdentity/ForwardedIdentityOptions.js';
+import type { OnBehalfOfOptions } from './authentication/onBehalfOf/OnBehalfOfOptions.js';
 import type { RolesProvider } from './authentication/RolesProvider.js';
 import type { AuthorizationPolicyRegistration } from './authorization/AuthorizationPolicy.js';
 import type { CommandDefinition } from './commands/CommandDefinition.js';
@@ -105,6 +106,11 @@ export interface ArcOptions {
      * `authentication` handlers, and behind it a rehearsal or availability overrides are trusted only under a version 3 proof.
      */
     forwardedIdentity?: ForwardedIdentityOptions;
+    /**
+     * Verify on-behalf forwards: an actor, such as a support person, acting on behalf of the forwarded user. The signed
+     * forwarded identity verifier checks every forward against it; without it, a forward is not authenticated.
+     */
+    onBehalfOf?: OnBehalfOfOptions;
     /**
      * Ordered claims transformations run once per request on the authenticated principal, whichever handler (or host,
      * with `nativePrincipal`) authenticated it. Never run for an anonymous caller.

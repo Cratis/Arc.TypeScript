@@ -3,7 +3,11 @@
 import type { AuthenticationHandler } from '../AuthenticationHandler.js';
 import type { AuthenticationResult } from '../AuthenticationResult.js';
 import { AuthenticationStatus } from '../AuthenticationStatus.js';
-import { decodeBase64Utf8, principalFromClient, type ClientPrincipal } from '../clientPrincipal.js';
+import type { Principal } from '../../identity/Principal.js';
+import { principalFromClient } from '../clientPrincipal.js';
+import { OnBehalfOfHeaders } from '../onBehalfOf/OnBehalfOfHeaders.js';
+import { onBehalfOfVerifier, type OnBehalfOfFailure, type OnBehalfOfVerifier } from '../onBehalfOf/verifyOnBehalfForward.js';
+import { readClientPrincipal } from '../readClientPrincipal.js';
 import { canonicalizeForwardedIdentity, isForwardedIdentityCredential } from './forwardedIdentityCanonicalization.js';
 import { isForwardedIdentityKeyId, parseForwardedIdentityEnvelope } from './ForwardedIdentityEnvelope.js';
 import { decodeForwardedHeaderValue } from './forwardedHeaderValue.js';
@@ -22,7 +26,12 @@ export interface ForwardedIdentityVerifierSettings {
     /** Where accepted nonces are remembered; defaults to the cache the process shares. */
     readonly replays?: ForwardedIdentityReplayCache;
     /** Receives a fixed reason code for every rejected credential; never a header value or a secret. */
-    readonly report?: (reason: ForwardedIdentityRejection) => void;
+    readonly report?: (reason: ForwardedIdentityRejection, detail?: OnBehalfOfFailure) => void;
+    /**
+     * Verifies the on-behalf forwards the signed headers carry; without it, every on-behalf forward is refused. Build one
+     * with `onBehalfOfVerifier(options.onBehalfOf)`.
+     */
+    readonly onBehalfOf?: OnBehalfOfVerifier;
 }
 
 /** Why a forwarded credential was rejected. */
@@ -54,31 +63,6 @@ function readConfiguration(options: ForwardedIdentityOptions): Configuration {
     return { audience, keys: imported };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-
-/** Read the principal strictly: a non-blank user id, a name, and roles and claims that are all present and well formed. */
-function readClientPrincipal(encoded: string): ClientPrincipal | undefined {
-    const json = decodeBase64Utf8(encoded);
-    if (json === undefined) return undefined;
-    let parsed: unknown;
-    try { parsed = JSON.parse(json); }
-    catch { return undefined; }
-    if (!isRecord(parsed)) return undefined;
-    const fields = new Map<string, unknown>();
-    for (const [key, value] of Object.entries(parsed)) {
-        const name = key.toLowerCase();
-        if (fields.has(name)) return undefined;
-        fields.set(name, value);
-    }
-    const [provider, userId, userDetails, userRoles, claims] = ['identityprovider', 'userid', 'userdetails', 'userroles', 'claims']
-        .map(name => fields.get(name));
-    if ((provider !== undefined && provider !== null && typeof provider !== 'string') || typeof userId !== 'string' || !userId.trim() ||
-        typeof userDetails !== 'string' || !Array.isArray(userRoles) || userRoles.some(role => typeof role !== 'string') ||
-        !Array.isArray(claims) || claims.some(claim => !isRecord(claim) || typeof claim.typ !== 'string' || !claim.typ || typeof claim.val !== 'string'))
-        return undefined;
-    return { identityProvider: typeof provider === 'string' ? provider : '', userId, userDetails, userRoles: userRoles as string[],
-        claims: (claims as { typ: string; val: string }[]).map(claim => ({ typ: claim.typ, val: claim.val })) };
-}
 
 /**
  * Verify the identity an ingress such as AuthProxy forwards and signs, exactly as Arc on .NET does: HMAC-SHA256 over the
@@ -87,17 +71,19 @@ function readClientPrincipal(encoded: string): ClientPrincipal | undefined {
  *
  * A request without a forwarded credential is anonymous to it. One with a credential is authenticated by the signature or
  * not at all: there is no unsigned fallback. A version 3 envelope also covers the rehearsal, the availability overrides and
- * their permission; what it proves is available from `forwardedRehearsalProofOf(request)`. On-behalf forwarding is not
- * supported, so a request carrying on-behalf headers is rejected.
+ * their permission; what it proves is available from `forwardedRehearsalProofOf(request)`. An on-behalf forward, an actor
+ * acting on behalf of the user, is verified by the `onBehalfOf` setting as Arc on .NET verifies it, and the actor becomes
+ * the principal's `actor`; without the setting, or when the forward fails any check, the request is not authenticated.
  * @throws {@link InvalidForwardedIdentityConfiguration} when the options are not valid.
  */
 export function signedForwardedIdentity(options: ForwardedIdentityOptions, settings: ForwardedIdentityVerifierSettings = {}): AuthenticationHandler {
     const configuration = readConfiguration(options);
     const now = settings.now ?? (() => Math.floor(Date.now() / 1000));
     const replays = settings.replays ?? ForwardedIdentityReplayCache.shared;
+    const onBehalfOf = settings.onBehalfOf ?? onBehalfOfVerifier(undefined);
     const outcomes = new WeakMap<Request, Promise<AuthenticationResult>>();
-    const reject = (reason: ForwardedIdentityRejection): AuthenticationResult => {
-        try { settings.report?.(reason); }
+    const reject = (reason: ForwardedIdentityRejection, detail?: OnBehalfOfFailure): AuthenticationResult => {
+        try { settings.report?.(reason, detail); }
         catch { /* A failing reporter never changes the outcome. */ }
         return { status: AuthenticationStatus.Failed };
     };
@@ -116,15 +102,27 @@ export function signedForwardedIdentity(options: ForwardedIdentityOptions, setti
         const client = readClientPrincipal(canonical.headers.get(ForwardedIdentityHeaders.principal)!);
         const subject = decodeForwardedHeaderValue(canonical.headers.get(ForwardedIdentityHeaders.principalId)!);
         if (!client || !subject?.trim() || client.userId !== subject) return reject('forwarded-identity-rejected');
-        if ([...canonical.headers.keys()].some(name => name.startsWith(ForwardedIdentityHeaders.onBehalfPrefix)))
+        const onBehalfHeaders = [...canonical.headers.keys()].filter(name => name.startsWith(ForwardedIdentityHeaders.onBehalfPrefix));
+        // Only the actor and its assertion are defined; any other on-behalf header is not one Arc can verify.
+        if (onBehalfHeaders.some(name => name !== OnBehalfOfHeaders.actor && name !== OnBehalfOfHeaders.assertion))
             return reject('forwarded-identity-invalid-actor');
         if (!replays.tryReserve(configuration.audience, envelope.keyId, envelope.nonce, envelope.timestamp + 60, time))
             return reject('forwarded-identity-rejected');
+        let principal: Principal = principalFromClient(client, subject);
+        if (onBehalfHeaders.length) {
+            const tenant = settings.tenantHeader ? canonical.headers.get(settings.tenantHeader.toLowerCase()) ?? null : null;
+            const forward = await onBehalfOf.verify({ principal: canonical.headers.get(ForwardedIdentityHeaders.principal)!,
+                principalId: canonical.headers.get(ForwardedIdentityHeaders.principalId)!, represented: client,
+                actor: canonical.headers.get(OnBehalfOfHeaders.actor) ?? null, assertion: canonical.headers.get(OnBehalfOfHeaders.assertion) ?? null,
+                tenant, method: request.method, path: new URL(request.url).pathname }, time);
+            if ('failure' in forward) return reject('forwarded-identity-invalid-actor', forward.failure);
+            principal = { ...principal, actor: forward.actor };
+        }
         if (envelope.version === 'v3') {
             const [rehearsal, overrides, permission] = ForwardedIdentityHeaders.rehearsal.map(name => canonical.headers.get(name) || undefined);
             recordForwardedRehearsalProof(request, { rehearsal, overrides, permission });
         }
-        return { status: AuthenticationStatus.Authenticated, principal: principalFromClient(client, subject) };
+        return { status: AuthenticationStatus.Authenticated, principal };
     }
 
     // The same request is authenticated once: asking again returns the first outcome instead of replaying its nonce.

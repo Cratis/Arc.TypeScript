@@ -5,9 +5,20 @@ import { CorrelationId, correlationIdManager } from '@cratis/chronicle/correlati
 import { Identity, identityProvider } from '@cratis/chronicle/identity';
 import { getPIIMetadata, getTypePIIMetadata } from '@cratis/chronicle/compliance';
 import { ConceptAs, Guid, DateOnly, TimeOnly, TimeSpan } from '@cratis/fundamentals';
-import type { CommandContext, CommandResult } from '@cratis/arc.core';
+import type { CommandContext, CommandResult, Principal } from '@cratis/arc.core';
 import { notAuditedFields } from './notAudited.js';
 import { ChronicleUnitOfWork } from './ChronicleUnitOfWork.js';
+
+/**
+ * The identity Chronicle records for a principal: in an on-behalf session, the actor first and the represented user on whose
+ * behalf it acted second, as Arc on .NET records it; otherwise the principal; the system for an anonymous caller.
+ */
+export function identityOf(principal: Principal | undefined): Identity {
+    if (!principal?.isAuthenticated) return Identity.system;
+    const represented = new Identity(principal.id, principal.name ?? principal.id);
+    const actor = principal.actor;
+    return actor ? new Identity(actor.id, actor.name ?? actor.id, '', represented) : represented;
+}
 
 /** Isolate Chronicle's ambient audit identity and causation around a full command execution. */
 export function runChronicleCommand(context: CommandContext, execute: () => Promise<CommandResult>): Promise<CommandResult> {
@@ -26,8 +37,7 @@ export function runChronicleCommand(context: CommandContext, execute: () => Prom
                 properties[`Value.${name}`] = (primitive instanceof Date ? primitive.toISOString() : String(primitive)).slice(0, 1024);
         }
     }
-    const principal = context.principal;
-    const identity = principal?.isAuthenticated ? new Identity(principal.id, principal.name ?? principal.id) : Identity.system;
+    const identity = identityOf(context.principal);
     const outer = ChronicleUnitOfWork.active();
     const unit = outer ?? new ChronicleUnitOfWork(context);
     return ChronicleUnitOfWork.run(unit, () => identityProvider.run(identity, () =>
