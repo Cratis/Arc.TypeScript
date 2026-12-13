@@ -86,7 +86,7 @@ await server.dispose();
 - With only one of them, that one decides; `availableFor` alone still needs an authenticated caller. With neither, nobody may select the rehearsal outside Development.
 - With the model-bound builder, pass the same fields to `builder.addRehearsal('Staging', { availableFor, authorize, overrides })`.
 
-A request asking for a rehearsal it may not use is refused, never run in production instead. It answers 403 with the refusal: a command or query adds `refusal` to its result with `isAuthorized: false`, other endpoints answer `{ "refusal": "..." }`, an observable upgrade or SSE stream answers 403, and a hub WebSocket closes with 1008. Arc never reads `x-cratis-branch` from a caller.
+A request asking for a rehearsal it may not use is refused, never run in production instead. It answers 403 with `{ "refusal": "..." }`, commands and queries included, as Arc on .NET does; an observable upgrade or SSE stream answers 403 with the same body, and a hub WebSocket closes with 1008. Arc never reads `x-cratis-branch` from a caller.
 
 | Refusal | Meaning | Who to ask |
 | --- | --- | --- |

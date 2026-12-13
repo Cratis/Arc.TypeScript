@@ -29,7 +29,7 @@ describe('when running in a rehearsal that is not open to the caller', () => {
 
     it('should refuse a caller it is not available to with 403', () => notAvailable.status.should.equal(403));
     it('should tell a caller it is not available to', () => notAvailable.body.refusal!.should.equal('not-available'));
-    it('should still answer with the command result', () => notAvailable.body.isAuthorized!.should.equal(false));
+    it('should answer with the refusal alone', () => notAvailable.body.should.deep.equal({ refusal: 'not-available' }));
     it('should tell a caller its policy refuses that it is forbidden', () => forbidden.refusal!.should.equal('forbidden'));
     it('should forbid a rehearsal that declares no gate', () => ungated.refusal!.should.equal('forbidden'));
     it('should answer other endpoints with the refusal alone', () => listing.should.deep.equal({ refusal: 'forbidden' }));

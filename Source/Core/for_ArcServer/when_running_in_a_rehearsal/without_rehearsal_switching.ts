@@ -23,7 +23,7 @@ describe('when running in a rehearsal without rehearsal switching outside Develo
 
     it('should refuse the command with 403 instead of running it in production', async () => {
         command.status.should.equal(403);
-        (await command.json()).isAuthorized.should.equal(false);
+        (await command.json()).should.deep.equal({ refusal: 'switching-not-allowed' });
         handled.should.deep.equal([]);
     });
     it('should refuse an observable connection with 403', () => stream.status.should.equal(403));
