@@ -45,6 +45,8 @@ if [ "${ARC_CHRONICLE_TEST_SUITE:-}" = 'kernel-scenarios' ]; then
     yarn workspace @cratis/arc.sample.library generate-proxies
     yarn tsc -b Samples/Library
     node --test Samples/Library/kernel-scenarios.test.mjs
+elif [ "${ARC_CHRONICLE_TEST_SUITE:-}" = 'branches' ]; then
+    node --test --test-force-exit Source/Chronicle/Integration/branches.live.test.mjs
 elif [ "${ARC_CHRONICLE_TEST_SUITE:-}" = 'event-source-routing' ]; then
     node --test --test-force-exit Source/Chronicle/Integration/event-source-routing.live.test.mjs
 else

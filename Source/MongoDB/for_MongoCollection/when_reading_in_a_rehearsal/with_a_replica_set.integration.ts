@@ -14,8 +14,8 @@ import { TaskRecord } from '../given/TaskRecord.js';
 
 should();
 const task = (id: string, title: string) => Object.assign(new TaskRecord(), { id: Guid.parse(id), title });
-const [a, b, c, d] = ['00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b',
-    '00000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-00000000000d'];
+const [a, b, c, d, e] = ['00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b',
+    '00000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-00000000000e'];
 const titles = (tasks: TaskRecord[]) => tasks.map(_ => _.title).sort();
 
 describe('when reading MongoDB read models in a rehearsal', given(a_replica_set, context => {
@@ -75,17 +75,16 @@ describe('when reading MongoDB read models in a rehearsal', given(a_replica_set,
     it('should read a branch of production on top of production as it was at the fork point, without what the branch removed', async () => {
         const branch = ReadModelOverlay.forBranch('abcdefghij', undefined, 10n);
         await inScope(context.context('acme'), async tasks => {
-            // a and b were last changed before the fork; c after it, so the branch holds c's old version.
-            await tasks.native.updateMany({ _id: { $in: [tasks.codec.id(Guid.parse(a)), tasks.codec.id(Guid.parse(b))] } },
-                { $set: { __lastHandledEventSequenceNumber: 5 } });
-            await tasks.native.updateOne({ _id: tasks.codec.id(Guid.parse(c)) }, { $set: { title: 'c after the fork', __lastHandledEventSequenceNumber: 12 } });
-            await tasks.native.db.collection(`${tasks.native.collectionName}~abcdefghij`).insertMany([task(c, 'c at the fork'), task(d, 'd in the branch')]
+            // a, b and c were last changed before the fork; e was created in production after it.
+            await tasks.native.updateMany({}, { $set: { __lastHandledEventSequenceNumber: 5 } });
+            await tasks.native.insertOne({ ...tasks.codec.serialize(task(e, 'e after the fork')), __lastHandledEventSequenceNumber: 12 });
+            await tasks.native.db.collection(`${tasks.native.collectionName}~abcdefghij`).insertMany([task(c, 'c in the branch'), task(d, 'd in the branch')]
                 .map(_ => tasks.codec.serialize(_)));
             await context.client.db(eventStore('acme')).collection('branch-tombstones~abcdefghij')
                 .insertOne({ suffix: 'abcdefghij', container: tasks.native.collectionName, key: a });
         });
         (titles(await inScope(context.context('acme'), tasks => enterReadModelOverlay(branch, () => tasks.find()))))
-            .should.deep.equal(['b', 'c at the fork', 'd in the branch']);
+            .should.deep.equal(['b', 'c in the branch', 'd in the branch']);
     });
 
     it('should read a branch of the rehearsal on top of the rehearsal as it is now', async () => {
