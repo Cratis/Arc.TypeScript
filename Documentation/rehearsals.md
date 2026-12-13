@@ -134,6 +134,7 @@ Limits:
 
 - Only the queries of `DrizzleReadModels` read through the overlay. SQL the application writes, and a query it builds on the database it injects, read the tables they name, as raw SQL does with Arc on .NET. A Drizzle table in a named schema cannot be overlaid: its queries name the schema, which a derived table cannot have, so such a read fails while a rehearsal has data for it.
 - Without `tombstonesDatabase`, a Drizzle read in a rehearsal shows the production rows the rehearsal removed.
+- A Drizzle observation in a rehearsal or branch reads through the overlay, but re-reads only on the changes it observes for the read model's own table: an announced write or a PostgreSQL notification for it. A change Chronicle makes to the rehearsal's table or its tombstones shows on the next change to the table, or on a new subscription.
 - Commands that read read models through Chronicle's own `readModels` API read what the Chronicle client returns for the rehearsal's event store.
 
 ## Branches
