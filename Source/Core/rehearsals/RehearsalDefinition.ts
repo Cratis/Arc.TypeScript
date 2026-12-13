@@ -39,6 +39,14 @@ export interface RehearsalDefinition {
     readonly access: RehearsalGates;
     /** Who may override availability inside the rehearsal outside Development, and how far. */
     readonly overrides: RehearsalOverrides;
+    /** How the rehearsal is kept in Chronicle, when the application uses it. */
+    readonly chronicle: RehearsalChronicleSettings;
+}
+
+/** How a rehearsal is kept in Chronicle. */
+export interface RehearsalChronicleSettings {
+    /** Whether the rehearsal's events may be merged into production; off by default. Merging deletes the rehearsal. */
+    readonly allowMerge: boolean;
 }
 
 /** Who may override availability inside a rehearsal, and how far. */
@@ -66,4 +74,6 @@ export interface RehearsalDeclaration {
     readonly authorize?: string;
     /** Lets callers override availability inside the rehearsal. Without it, the rehearsal runs as declared outside Development. */
     readonly overrides?: RehearsalOverridesDeclaration;
+    /** How the rehearsal is kept in Chronicle: `allowMerge` lets its events be merged into production. */
+    readonly chronicle?: Partial<RehearsalChronicleSettings>;
 }

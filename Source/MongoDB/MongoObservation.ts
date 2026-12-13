@@ -1,15 +1,15 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import type { ChangeStream, Document } from 'mongodb';
+import type { ChangeSource } from './overlays/MergedChangeStreams.js';
 
-/** One subscription owns one change stream; every change recomputes a complete snapshot. */
+/** One subscription owns its change streams; every change recomputes a complete snapshot. */
 export class MongoObservation<T> implements AsyncIterable<T> {
     readonly #abort: () => void;
     #closed = false;
     #used = false;
     #closing?: Promise<void>;
     readonly #signal: AbortSignal;
-    constructor(private readonly stream: ChangeStream<Document>, private readonly read: () => Promise<T>,
+    constructor(private readonly stream: ChangeSource, private readonly read: () => Promise<T>,
         private readonly initial: T, signal: AbortSignal, private readonly release: () => void) {
         this.#signal = signal;
         this.#abort = () => { void this.close().catch(() => { /* Scope disposal reports the same failure. */ }); };

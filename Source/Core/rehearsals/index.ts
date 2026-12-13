@@ -2,10 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 export { currentRehearsal } from './currentRehearsal.js';
 export { InvalidRehearsal } from './InvalidRehearsal.js';
-export { productionRehearsalContext, isElevatedRehearsalContext, type RehearsalContext } from './RehearsalContext.js';
+export { productionRehearsalContext, isElevatedRehearsalContext, systemRehearsalContext, type RehearsalContext } from './RehearsalContext.js';
 export { RehearsalConfiguration, type RehearsalConfigurationGap, type Settings } from './RehearsalConfiguration.js';
 export { RehearsalAccess } from './RehearsalAccess.js';
-export type { RehearsalDeclaration, RehearsalDefinition, RehearsalGates, RehearsalOverrides, RehearsalOverridesDeclaration } from './RehearsalDefinition.js';
+export type { RehearsalChronicleSettings, RehearsalDeclaration, RehearsalDefinition, RehearsalGates, RehearsalOverrides, RehearsalOverridesDeclaration } from './RehearsalDefinition.js';
 export { RehearsalHeaders } from './RehearsalHeaders.js';
 export { RehearsalInstances } from './RehearsalInstances.js';
 export { isValidRehearsalName, physicalRehearsalName, reservedRehearsalNames } from './RehearsalName.js';

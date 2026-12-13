@@ -1,11 +1,12 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { normalizeCorrelationId, Severity } from '@cratis/arc.core';
+import { normalizeCorrelationId, Severity, systemRehearsalContext } from '@cratis/arc.core';
 import type { ArcServer, ExecutionContext, ServiceRegistry, ShutdownParticipant } from '@cratis/arc.core';
 import { ArtifactDelivery } from '@cratis/chronicle/artifacts';
 import type { ActivatedArtifact, ArtifactActivationContext, ArtifactInvocationContext, ClientArtifactsActivator } from '@cratis/chronicle/artifacts';
 import type { Constructor } from '@cratis/fundamentals';
 import { bindDeliveryStore } from './ChronicleStores.js';
+import { RehearsalNamespaces } from './rehearsals/RehearsalNamespaces.js';
 
 /** A Chronicle artifact activator that also takes part in Arc's coordinated shutdown. */
 export type ChronicleArtifactActivator = ClientArtifactsActivator & ShutdownParticipant;
@@ -21,8 +22,8 @@ export function chronicleArtifactActivatorEventStore(value: unknown): string | u
 /**
  * Activate Chronicle reactors and reducers in an Arc service scope, one scope per delivery.
  *
- * Each activation validates that it belongs to the expected event store, derives the tenant from the observation's
- * namespace, resolves the artifact from a fresh scope, runs every handler in that scope with the handled event's
+ * Each activation validates that it belongs to the expected event store, derives the tenant and the rehearsal from the
+ * observation's namespace, resolves the artifact from a fresh scope, runs every handler in that scope with the handled event's
  * correlation, and disposes the scope when the SDK completes the lease. A scope cleanup failure fails the delivery.
  * Arc's Chronicle services resolved in the scope use the delivered event store rather than the runtime's client.
  * The activator registers itself as a shutdown participant of the server's registry on first use: shutdown stops
@@ -49,9 +50,14 @@ export function chronicleArtifactActivator(server: () => ArcServer, expectedEven
             throw new Error(`Chronicle ${context.kind} ${context.artifactId} observes event store ${store}, not ${expectedEventStore}`);
         if (context.readModels !== context.eventStore.readModels)
             throw new Error(`Chronicle ${context.kind} ${context.artifactId} read models do not belong to event store ${store}`);
+        // A delivery runs in the rehearsal its events belong to, for the tenant of its production namespace, so it resolves
+        // the rehearsal's configuration and services and any command it runs appends to the rehearsal.
+        const namespace = context.eventStore.namespace.value;
+        const physical = RehearsalNamespaces.rehearsalOf(namespace);
         const identity: ExecutionContext = Object.freeze({
             principal: undefined,
-            tenantId: context.eventStore.namespace.value,
+            tenantId: RehearsalNamespaces.productionOf(namespace),
+            rehearsal: systemRehearsalContext(physical === undefined ? undefined : selected.switching.rehearsals.stored(physical)),
             correlationId: context.delivery === eventsDelivery
                 ? normalizeCorrelationId(context.eventContext.correlationId)
                 : crypto.randomUUID(),

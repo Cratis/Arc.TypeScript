@@ -43,7 +43,8 @@ export class Rehearsals {
                 grants: clean(declaration.grants), suspends: clean(declaration.suspends),
                 access: gates(declaration.name, declaration.availableFor, declaration.authorize),
                 overrides: Object.freeze(overrides === undefined ? { permission: 'none' as const, gates: noGates }
-                    : { permission: overrides.permission, gates: gates(declaration.name, overrides.availableFor, overrides.authorize) }) }));
+                    : { permission: overrides.permission, gates: gates(declaration.name, overrides.availableFor, overrides.authorize) }),
+                chronicle: Object.freeze({ allowMerge: declaration.chronicle?.allowMerge === true }) }));
         }
     }
 
@@ -52,6 +53,20 @@ export class Rehearsals {
 
     /** The declared rehearsal with the name, without regard to case. */
     get(name: string): RehearsalDefinition | undefined { return this.#byName.get(name.toLowerCase()); }
+
+    /**
+     * The rehearsal stored under a name, such as the lowercased name in a Chronicle namespace: the declared one when there
+     * is one, otherwise a rehearsal the application no longer declares, with no preset, no gates and no overrides, so its
+     * work still runs as a rehearsal, with production's configuration where it has none of its own.
+     * @returns undefined when the name is not a valid rehearsal name.
+     */
+    stored(name: string): RehearsalDefinition | undefined {
+        const declared = this.get(name);
+        if (declared) return declared;
+        if (!isValidRehearsalName(name)) return undefined;
+        return Object.freeze({ name, description: '', grants: Object.freeze([]), suspends: Object.freeze([]), access: noGates,
+            overrides: Object.freeze({ permission: 'none' as const, gates: noGates }), chronicle: Object.freeze({ allowMerge: false }) });
+    }
 
     /** The authorization policies the rehearsals name, to check against the registered ones. */
     get policies(): readonly string[] {

@@ -22,6 +22,14 @@ export const productionRehearsalContext: RehearsalContext = Object.freeze({
     overrides: noAvailabilityOverrides, overridePermission: 'none', trust: RehearsalTrust.Default
 });
 
+/**
+ * The context of work the system runs in a rehearsal, such as a reactor handling events appended in it: no overrides,
+ * and production when no rehearsal is given.
+ */
+export function systemRehearsalContext(rehearsal: RehearsalDefinition | undefined): RehearsalContext {
+    return rehearsal === undefined ? productionRehearsalContext : Object.freeze({ ...productionRehearsalContext, rehearsal });
+}
+
 /** Whether a request runs in anything else than production without overrides. */
 export function isElevatedRehearsalContext(context: RehearsalContext): boolean {
     return context.rehearsal !== undefined || !isEmptyAvailabilityOverrides(context.overrides);

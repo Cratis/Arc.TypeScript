@@ -11,6 +11,7 @@ import type { MongoDBOptions } from './MongoDBOptions.js';
 import { mongoCollection } from './collectionToken.js';
 import { defaultMongoNamingPolicy } from './MongoNamingPolicy.js';
 import { resolveMongoCollectionName } from './resolveMongoCollectionName.js';
+import { defaultEventStoreDatabase } from './overlays/MongoReadModelOverlay.js';
 
 /** Public token for applications needing to resolve clients explicitly. */
 export const mongoClientFactory = serviceToken<MongoClientFactory>('MongoClientFactory');
@@ -30,6 +31,7 @@ export function withMongoDB(builder: ArcApplicationBuilder, configured: MongoDBO
         options.readModels.includes(type) ? resolveMongoCollectionName(options, type) : undefined);
     builder.services.addScoped(MongoReadModelForCommandResolver, () => new MongoReadModelForCommandResolver(options));
     builder.addReadModelForCommandResolver(MongoReadModelForCommandResolver);
+    const eventStoreDatabase = options.eventStoreDatabaseNameResolver ?? defaultEventStoreDatabase(options.database);
     const resolveDatabase = async (scope: ServiceScope) => {
         const context: ExecutionContext | undefined = scope.identity;
         if (!context?.tenantId) throw new Error('A tenant is required for MongoDB access');
@@ -51,7 +53,7 @@ export function withMongoDB(builder: ArcApplicationBuilder, configured: MongoDBO
             const namingPolicy = options.namingPolicy ?? defaultMongoNamingPolicy;
             return new MongoCollection(database.collection(resolveMongoCollectionName(options, type)), database, type, context, {
                 ignoreConventions: options.ignoreConventions, maxObservableItems: options.maxObservableItems,
-                maxPageSize: options.maxPageSize, namingPolicy
+                maxPageSize: options.maxPageSize, namingPolicy, eventStoreDatabase
             });
         });
     }

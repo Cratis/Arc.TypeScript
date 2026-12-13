@@ -5,13 +5,13 @@ description: Declare rehearsals, stages inside the production deployment, and le
 
 A Cratis application needs one deployment: production. Some work still needs a stage to try things out on: an integration against a partner's test system with another URL or key, or a set of parts switched on to try them. A **rehearsal** is that stage inside the production deployment. The application declares it, an authorized caller selects it per request, and a request that selects nothing runs in production.
 
-A rehearsal has three facets. Arc for TypeScript hosts two of them:
+A rehearsal has three facets:
 
 | Facet | In Arc for TypeScript |
 | --- | --- |
 | Configuration | Values at `rehearsals:<Name>:<key>`, falling back to the production value key by key |
 | Availability | A preset of granted audiences and suspended parts, applied on top of production, plus the caller's own overrides |
-| Data | Not available: isolated event stores and read-model overlays need Chronicle and read-model support this implementation does not have yet |
+| Data | With [Chronicle](#data-in-a-rehearsal), its own events in its own event store, and read models read on top of production's through [MongoDB](#data-in-a-rehearsal) |
 
 ## Declare a rehearsal
 
@@ -114,6 +114,26 @@ Commands, queries and services read the context of the request with `currentRehe
 ### Behind AuthProxy
 
 AuthProxy strips the rehearsal and override headers from callers, confirms a selection against `GET /.cratis/rehearsals/selectable`, and writes `x-cratis-rehearsal` itself. With [`forwardedIdentity`](identity/signed-forwarded-identity.md) configured, Arc verifies AuthProxy's signature and runs a request in a rehearsal only when a version 3 proof covers it, with the overrides and the permission the proof covers. A rehearsal header no proof covers is refused with 403. Without `forwardedIdentity`, Arc cannot tell what AuthProxy wrote from what a caller sent, so it applies the switching policy to every request outside Development.
+
+## Data in a rehearsal
+
+With [`withChronicle`](chronicle/index.md), work in a rehearsal keeps its data apart from production's, as Arc on .NET does:
+
+- **Events.** A command in a rehearsal appends to the rehearsal's event store: the tenant's namespace addressed in the rehearsal, `acme~staging`, so Chronicle records the rehearsal on each event's `EventContext.rehearsal`. A tenant id that holds `~` or `,` cannot name a namespace and fails the work.
+- **Registration.** Each declared rehearsal is registered with Chronicle with its merge setting, `chronicle: { allowMerge: true }` (off by default; merging deletes the rehearsal). The default namespace registers at startup, in the background, and any other namespace the first time work runs in it. A failed registration is passed to the server's `logger` and tried again on the next use; it never fails the work.
+- **Reactors.** A reactor or reducer delivery, and the commands a reactor returns, run in the rehearsal their events were appended in, for the tenant of the production namespace. `currentRehearsal()` gives the rehearsal, so they resolve its configuration. A rehearsal the application no longer declares still runs as a rehearsal, with production's configuration. Startup opens each declared rehearsal's event store in the default namespace so its reactors run; another namespace's start on its first use.
+- **Audit.** Every audited action is also appended to the event log of the tenant's production namespace, with the event types of Arc on .NET (`RehearsalSelectionConfirmed`, `RehearsalSelectionRefused`, `RehearsalRevalidationRefused`, `NonDefaultContextAccepted`, `AvailabilityOverridesUsed`) and the caller as event source, so the trail survives the rehearsal being reset or merged. A failed append is passed to the `logger` and never fails the request.
+
+Read models come from Chronicle's physical naming. Chronicle keeps the rehearsal `Staging`'s read models next to production's, in `{collection}~staging` of the read-model database, and what the rehearsal removed as tombstones in the rehearsal's own event store database, `{database}+es+{namespace}~staging`, collection `branch-tombstones`. A `MongoCollection` from [`withMongoDB`](mongodb/index.md), and `MongoReadModels`, read in a rehearsal by one aggregation: production's documents less those the rehearsal removed, unioned with the rehearsal's, keeping the rehearsal's version of each, then the query's filter, sort, skip and limit. Observations also watch the rehearsal's collection and its tombstones.
+
+The tombstones database is `{database}+es+{namespace}` by default. With `databaseNameResolver`, or with `MongoReadModels`, give `eventStoreDatabaseNameResolver`; a read in a rehearsal without either fails rather than show what the rehearsal removed. Production reads are unchanged.
+
+Limits:
+
+- Branches are not implemented: there is no branch API, and no overlay for a branch or its fork point.
+- The Drizzle SQL integration reads production in a rehearsal. Overlaying a Drizzle query needs a per-request table substitution and a tombstone read from another database, which it does not have.
+- `MongoDBWatcher` joins re-read on changes to production's and the rehearsal's collections, not on a removal recorded only in the tombstones.
+- Commands that read read models through Chronicle's own `readModels` API read what the Chronicle client returns for the rehearsal's event store.
 
 ## Configuration per rehearsal
 

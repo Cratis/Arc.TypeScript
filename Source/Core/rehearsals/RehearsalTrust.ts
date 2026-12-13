@@ -3,7 +3,10 @@
 
 /** Why the rehearsal context of a request was accepted. */
 export enum RehearsalTrust {
-    /** The request asked for nothing: it runs in production with no overrides. */
+    /**
+     * The request asked for nothing and runs in production with no overrides, or the work was started by the system in
+     * the rehearsal its events belong to, such as a Chronicle reactor delivery.
+     */
     Default = 'Default',
     /** The host runs in Development, where tooling may select a rehearsal and send overrides directly. */
     Development = 'Development',

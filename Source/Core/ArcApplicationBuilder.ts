@@ -35,6 +35,8 @@ import type { AuthorizationPolicyRegistration } from './authorization/Authorizat
 import type { PolicyClass } from './PolicyClass.js';
 import { isIdentityDetailsProvider } from './identity/discoverIdentityDetails.js';
 import type { RehearsalDeclaration } from './rehearsals/RehearsalDefinition.js';
+import type { Audit } from './auditing/Audit.js';
+import { LoggingAudit } from './auditing/LoggingAudit.js';
 
 const isPolicyClass = (policy: AuthorizationPolicyRegistration): policy is AuthorizationPolicyRegistration & PolicyClass =>
     Boolean(policy.prototype) && typeof policy.prototype.authorize === 'function';
@@ -71,7 +73,18 @@ export class ArcApplicationBuilder {
     readonly #identityProviders: ClassType[] = [];
     readonly #catalogs = new MessageCatalogs();
     readonly #rehearsals: RehearsalDeclaration[] = [];
+    readonly #auditDecorators: ((inner: Audit) => Audit)[] = [];
     #built = false;
+
+    /**
+     * Wrap where switching and override use are audited, for instance to also append the trail to an event log. Decorators
+     * wrap the configured audit, or the default `LoggingAudit`, in registration order.
+     */
+    addAuditDecorator(decorate: (inner: Audit) => Audit): this {
+        if (this.#built) throw new Error('Decorate the audit before building');
+        this.#auditDecorators.push(decorate);
+        return this;
+    }
 
     /**
      * Declare a rehearsal: a stage inside the production deployment that an authorized request can run in, with its own
@@ -269,7 +282,9 @@ export class ArcApplicationBuilder {
     private async buildRegistered(): Promise<FetchArcApplication> {
         if (this.#built) throw new Error('Arc application builder can be built only once');
         this.#built = true;
-        const options = this.#rehearsals.length ? { ...this.options, rehearsals: [...this.options.rehearsals ?? [], ...this.#rehearsals] } : this.options;
+        const declared = this.#rehearsals.length ? { ...this.options, rehearsals: [...this.options.rehearsals ?? [], ...this.#rehearsals] } : this.options;
+        const options = this.#auditDecorators.length
+            ? { ...declared, audit: this.#auditDecorators.reduce((audit, decorate) => decorate(audit), declared.audit ?? new LoggingAudit()) } : declared;
         return buildRegistered({ options, services: this.services, artifacts: this.#artifacts,
             authorizationCommandFilters: this.#authorizationCommandFilters, commandPipelineFilters: this.#commandPipelineFilters,
             authorizationQueryFilters: this.#authorizationQueryFilters, queryPipelineFilters: this.#queryPipelineFilters,

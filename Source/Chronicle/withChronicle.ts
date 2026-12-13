@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { ArcApplicationBuilder, readModelCollectionNameResolver, serviceToken } from '@cratis/arc.core';
+import { ArcApplicationBuilder, readModelCollectionNameResolver, serviceToken, Severity } from '@cratis/arc.core';
+import { EventStoreNamespaceName } from '@cratis/chronicle';
 import type { ArcServer, ReadModelInterceptor } from '@cratis/arc.core';
 import { ArcApplicationBuilder as FetchArcApplicationBuilder } from '@cratis/arc.core/fetch';
 import type { Constructor } from '@cratis/fundamentals';
@@ -20,6 +21,16 @@ import { runChronicleCommand } from './runChronicleCommand.js';
 import { ChronicleCommandScope } from './ChronicleCommandScope.js';
 import { hasProtectedReadModel } from './hasProtectedReadModel.js';
 import { chronicleArtifactActivator, chronicleArtifactActivatorEventStore } from './chronicleArtifactActivator.js';
+import { auditEventTypes } from './auditing/AuditEvents.js';
+import { ChronicleAudit } from './auditing/ChronicleAudit.js';
+
+/** Resolve the Chronicle runtime singleton outside a request. */
+async function resolveRuntime(server: ArcServer): Promise<ChronicleRuntime> {
+    const scope = server.services.createScope(Object.freeze({ correlationId: crypto.randomUUID(), principal: undefined, tenantId: undefined,
+        signal: new AbortController().signal, allowedSeverity: Severity.Warning }));
+    try { return await server.runInScope(scope, () => scope.resolve(ChronicleRuntime)); }
+    finally { await scope.dispose(); }
+}
 
 /** Register Chronicle without changing core Arc's optional dependency boundary. */
 export function withChronicle(builder: ArcApplicationBuilder, options: Partial<ChronicleRegistration> = {}): ArcApplicationBuilder {
@@ -32,8 +43,26 @@ export function withChronicle(builder: ArcApplicationBuilder, options: Partial<C
     if (registration.client && registration.readModelNamingPolicy)
         throw new Error('Chronicle readModelNamingPolicy applies only to an Arc-owned client; set it in the ChronicleOptions the caller-owned client is created with');
     const artifacts = new ChronicleArtifacts();
+    for (const type of auditEventTypes) artifacts.register(type);
     let server: ArcServer | undefined;
-    builder.addBuiltObserver(built => { server = built; });
+    let runtime: Promise<ChronicleRuntime> | undefined;
+    const runtimeOf = (built: ArcServer): Promise<ChronicleRuntime> => runtime ??= resolveRuntime(built);
+    builder.addBuiltObserver(built => {
+        server = built;
+        // Register the declared rehearsals in the default namespace and open their event stores, in the background, so a
+        // Chronicle that is not reachable yet does not hold the application back. Other namespaces register on first use.
+        const rehearsals = built.switching.rehearsals.all;
+        if (rehearsals.length) void runtimeOf(built).then(chronicle => chronicle.rehearsals.registerAll(EventStoreNamespaceName.default.value, rehearsals))
+            .catch(async (error: unknown) => {
+                try { await built.options.logger?.(new Error('Could not register the rehearsals with Chronicle', { cause: error }), ''); }
+                catch { /* Registration is retried on first use. */ }
+            });
+    });
+    // The audit trail is also appended to the event log of the tenant's production namespace.
+    builder.addAuditDecorator(inner => new ChronicleAudit(inner, async tenant => {
+        if (!server) throw new Error('Arc must be built before the audit trail can be appended to Chronicle');
+        return (await runtimeOf(server)).getProductionStore(tenant);
+    }));
     // A caller-owned client is never changed: its creator installs the activator, and Arc only checks that it did.
     const callerActivator = registration.client?.options?.artifactActivator;
     if (registration.activateArtifactsInScopes && registration.client &&

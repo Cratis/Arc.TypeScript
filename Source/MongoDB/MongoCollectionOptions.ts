@@ -8,4 +8,6 @@ export type MongoCollectionOptions = {
     maxObservableItems?: number;
     maxPageSize?: number;
     namingPolicy?: MongoNamingPolicy;
+    /** Names the event store database of a Chronicle namespace, where a rehearsal's removals are kept. */
+    eventStoreDatabase?: (namespace: string) => string | undefined;
 };

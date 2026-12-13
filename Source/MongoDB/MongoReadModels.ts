@@ -3,12 +3,16 @@
 import { markRawReadModelDocument, QueryPagingRequired, queryPage as createQueryPage, SortDirection } from '@cratis/arc.core';
 import type { ExecutionContext, PageRequest, QueryOptions, QueryPage } from '@cratis/arc.core';
 import { ObjectId } from 'mongodb';
-import type { CountDocumentsOptions, Document, Filter, FindOptions, WithId } from 'mongodb';
+import type { Collection, CountDocumentsOptions, Document, Filter, FindOptions, WithId } from 'mongodb';
+import { MongoReadModelOverlay, queryStages } from './overlays/MongoReadModelOverlay.js';
 import type { MongoPage } from './MongoPage.js';
 import type { MongoReadModelsOptions } from './MongoReadModelsOptions.js';
 import type { MongoPageFindOptions } from './MongoPageFindOptions.js';
 
-/** Read-only access to an application-owned collection in an explicitly resolved tenant database. */
+/**
+ * Read-only access to an application-owned collection in an explicitly resolved tenant database. Work in a rehearsal reads
+ * the rehearsal's documents on top of production's, through {@link MongoReadModelOverlay}.
+ */
 export class MongoReadModels<T extends Document, I> {
     private readonly maxPageSize: number;
     constructor(private readonly options: MongoReadModelsOptions<T, I>, private readonly collectionName: string) {
@@ -46,10 +50,21 @@ export class MongoReadModels<T extends Document, I> {
         return this.options.client.db(database).collection<T>(this.collectionName);
     }
 
+    /** The rehearsal the work reads in, on top of production; undefined in production. */
+    private overlay(context: ExecutionContext, collection: Collection<T>): MongoReadModelOverlay | undefined {
+        return MongoReadModelOverlay.for(context, collection as unknown as Collection<Document>, this.options.client,
+            { eventStoreDatabase: namespace => this.options.eventStoreDatabaseNameResolver?.(namespace) });
+    }
+
     /** Always derive the filter through the application's typed callback. */
     async find(context: ExecutionContext, input: I, options?: FindOptions<T>): Promise<WithId<T>[]> {
         this.rejectProjection(options);
-        const documents = await this.collection(context).find(this.options.filterFor(input, context), { ...options, signal: context.signal }).toArray();
+        const collection = this.collection(context);
+        const filter = this.options.filterFor(input, context);
+        const overlay = this.overlay(context, collection);
+        const documents = overlay
+            ? await overlay.aggregate(queryStages(filter, options), { signal: context.signal }) as WithId<T>[]
+            : await collection.find(filter, { ...options, signal: context.signal }).toArray();
         return documents.map(document => this.mark(context, document));
     }
 
@@ -60,7 +75,11 @@ export class MongoReadModels<T extends Document, I> {
             throw new TypeError('A primitive or BSON ObjectId is required for findById');
         const collection = this.collection(context);
         const filter = this.options.filterFor(input, context);
-        const document = await collection.findOne({ $and: [filter, { _id: id }] } as Filter<T>, { signal: context.signal });
+        const overlay = this.overlay(context, collection);
+        const both = { $and: [filter, { _id: id }] } as Filter<T>;
+        const document = overlay
+            ? (await overlay.aggregate([{ $match: both }, { $limit: 1 }], { signal: context.signal }))[0] as WithId<T> | undefined ?? null
+            : await collection.findOne(both, { signal: context.signal });
         return document ? this.mark(context, document) : null;
     }
 
@@ -105,10 +124,17 @@ export class MongoReadModels<T extends Document, I> {
         const countOptions: CountDocumentsOptions & { signal: AbortSignal } = {
             collation, hint, session, readPreference, readConcern, maxTimeMS, comment, signal: context.signal
         };
-        const totalItems = await collection.countDocuments(filter, countOptions);
+        const overlay = this.overlay(context, collection);
+        const aggregation = { signal: context.signal, ...collation ? { collation } : {}, ...maxTimeMS ? { maxTimeMS } : {} };
+        const totalItems = overlay
+            ? Number((await overlay.aggregate([{ $match: filter }, { $count: 'total' }], aggregation))[0]?.total ?? 0)
+            : await collection.countDocuments(filter, countOptions);
         if (rejectUnpaged && totalItems > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
-        const items = await collection.find(filter, { ...options, sort: orderedSort, signal: context.signal })
-            .skip(request.page * request.pageSize).limit(request.pageSize).toArray();
+        const items = overlay
+            ? await overlay.aggregate(queryStages(filter, { ...options, sort: orderedSort, skip: request.page * request.pageSize,
+                limit: request.pageSize }), aggregation) as WithId<T>[]
+            : await collection.find(filter, { ...options, sort: orderedSort, signal: context.signal })
+                .skip(request.page * request.pageSize).limit(request.pageSize).toArray();
         return { items: items.map(document => this.mark(context, document)), paging: { page: request.page, size: request.pageSize,
             totalItems, totalPages: Math.ceil(totalItems / request.pageSize) } };
     }

@@ -12,6 +12,11 @@ export interface MongoDBOptions {
     /** Default database name; non-default tenants use `<database>+<tenantId>`. */
     readonly database?: string;
     readonly databaseNameResolver?: (tenantId: string, context: ExecutionContext) => string;
+    /**
+     * Names the event store database of a Chronicle namespace, such as `acme~staging`, where Chronicle keeps what a
+     * rehearsal removed. Defaults to `<database>+es+<namespace>`; work in a rehearsal needs one of them.
+     */
+    readonly eventStoreDatabaseNameResolver?: (namespace: string) => string;
     readonly serverResolver?: (tenantId: string, context: ExecutionContext) => string;
     /** Model classes registered for scoped injection. */
     readonly readModels: readonly (new () => object)[];

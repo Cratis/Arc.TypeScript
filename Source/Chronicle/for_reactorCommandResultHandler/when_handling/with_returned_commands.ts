@@ -1,6 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { command } from '@cratis/arc.core';
+import { command, Rehearsals } from '@cratis/arc.core';
 import type { ArcServer } from '@cratis/arc.core';
 import type { EventContext } from '@cratis/chronicle/events';
 import { eventType } from '@cratis/chronicle/events';
@@ -29,6 +29,13 @@ describe('when handling returned reactor commands', () => {
         execution.correlationId.should.equal('correlation');
         execution.principal.roles.should.deep.equal(['writers']);
         (seen[0] as { causation: { properties: Record<string, string> }[] }).causation.at(-1)!.properties.sequenceNumber!.should.equal('42');
+    });
+    it('should execute commands for an event of a rehearsal for its tenant, in the rehearsal', async () => {
+        const seen: { tenantId: string; rehearsal: { rehearsal?: { name: string } } }[] = [];
+        const server = { switching: { rehearsals: new Rehearsals([{ name: 'Staging' }]) },
+            execute: async (_: object, execution: never) => { seen.push(execution); return { isSuccess: true }; } } as unknown as ArcServer;
+        await reactorCommandResultHandler(() => server)(new FollowUp(), context, OrdinaryReactor, 'store', 'tenant~staging');
+        ({ tenant: seen[0]!.tenantId, rehearsal: seen[0]!.rehearsal.rehearsal?.name }).should.deep.equal({ tenant: 'tenant', rehearsal: 'Staging' });
     });
     it('should fail the reactor when a command is rejected, without running later commands', async () => {
         let attempts = 0;
