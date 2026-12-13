@@ -6,6 +6,7 @@ import { observe } from '../execution/observability.js';
 import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js';
 import type { ArcServer } from '../ArcServer.js';
 import type { NativeRequestContext } from './NativeRequestContext.js';
+import { bindRequestTransport } from './requestTransport.js';
 import type { Operation } from './Operation.js';
 import type { CommandResult } from '../commands/CommandResult.js';
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
@@ -103,6 +104,7 @@ async function executeRequest({ server, bindings, request, native, path, operati
             queryResult(context, { exceptionMessages: ['An unexpected error occurred'] }), 500);
     try {
         const trustedNative = typeof native === 'function' ? await native() : native;
+        bindRequestTransport(request, trustedNative, server.forwardingHop);
         const declarations = authorizationRequirements(operation?.authorization);
         const schemes = [...new Set(declarations.flatMap(item => item.schemes ?? []))];
         const authentication = await transformClaims(server.options.nativePrincipal
@@ -157,10 +159,12 @@ async function executeRequest({ server, bindings, request, native, path, operati
         // Every refused request answers the same body as Arc on .NET, commands and queries included.
         if (error instanceof RehearsalNotAllowed) return response.send({ refusal: rehearsalRefusalWireForm(error.refusal) }, 403);
         if (error instanceof TenantRequestError) {
-            if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : 'Invalid tenant request' }, error.status);
+            const refused = error.status !== 400;
+            if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : error.status === 401 ? 'Unauthorized' : 'Invalid tenant request' },
+                error.status);
             return response.send(operation.kind === 'command'
-                ? commandResult(context, error.status === 403 ? { isAuthorized: false } : { validationResults: malformed(context) })
-                : queryResult(context, error.status === 403 ? { isAuthorized: false } : { validationResults: malformed(context) }), error.status);
+                ? commandResult(context, refused ? { isAuthorized: false } : { validationResults: malformed(context) })
+                : queryResult(context, refused ? { isAuthorized: false } : { validationResults: malformed(context) }), error.status);
         }
         await logFailure(error);
         return serverFailure();

@@ -2,12 +2,12 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { Hono } from 'hono';
 import type { Context, Env, MiddlewareHandler } from 'hono';
-import type { Server as HttpServer } from 'node:http';
+import { IncomingMessage, type Server as HttpServer } from 'node:http';
 import { createHonoWebSockets } from './WebSocketMount.js';
 export { createHonoWebSockets } from './WebSocketMount.js';
 export { serveCratisArc } from './serveCratisArc.js';
 import type { ArcApplication, ArcServer, NativeRequestContext } from '@cratis/arc.core';
-import { mergeVary, serverOf } from '@cratis/arc.core/hosting';
+import { mergeVary, nodeRequestTransport, serverOf } from '@cratis/arc.core/hosting';
 
 /** Create Arc middleware; for caller-owned Node listeners inject WebSockets separately. */
 export function cratisArc<E extends Env>(application: ArcServer | ArcApplication,
@@ -41,7 +41,8 @@ export function cratisArc<E extends Env>(application: ArcServer | ArcApplication
             const peer = incoming && typeof incoming === 'object' && 'socket' in incoming &&
                 incoming.socket && typeof incoming.socket === 'object' && 'remoteAddress' in incoming.socket
                 ? incoming.socket.remoteAddress as string | undefined : undefined;
-            return { ...verified, remoteAddress: verified?.remoteAddress ?? peer };
+            return { ...incoming instanceof IncomingMessage ? nodeRequestTransport(incoming) : {}, ...verified,
+                remoteAddress: verified?.remoteAddress ?? peer };
         });
         if (!result) return next();
         const existing = context.res.headers.getSetCookie();

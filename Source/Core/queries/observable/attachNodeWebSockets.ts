@@ -6,6 +6,7 @@ import { TLSSocket } from 'node:tls';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ArcServer } from '../../ArcServer.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
+import { nodeRequestTransport } from '../../http/nodeRequestTransport.js';
 import { correlation } from '../../execution/correlation.js';
 import { stripPathBase } from '../../http/requestPath.js';
 import { localizeUpgrade, mergeUpgradeHeaders } from '../../localization/upgradeLocalization.js';
@@ -80,7 +81,7 @@ export function attachNodeWebSockets(host: HttpServer, arc: ArcServer,
             socket.setTimeout(arc.observableLimits.handshakeTimeoutMs, () => reject(408));
             const provided = await native?.(request);
             if (socket.destroyed || closing || transportClosing) { if (closing || transportClosing) reject(503); return; }
-            const trusted: NativeRequestContext = { ...provided,
+            const trusted: NativeRequestContext = { ...nodeRequestTransport(request), ...provided,
                 secure: provided?.secure ?? (request.socket instanceof TLSSocket && request.socket.encrypted === true),
                 remoteAddress: provided?.remoteAddress ?? request.socket.remoteAddress };
             const prepared = await prepareObservableUpgrade(arc, handshake, trusted);

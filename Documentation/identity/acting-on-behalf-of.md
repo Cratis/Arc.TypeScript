@@ -40,7 +40,7 @@ const builder = ArcApplication.createBuilder({
 - Each signing key is an RSA public key of at least 2048 bits in PEM form. A private key, a key that is not PEM, a repeated key identifier, or a missing issuer, audience or key fails `new ArcServer` with `InvalidOnBehalfOfConfiguration`. A key shorter than 2048 bits is reported to the `logger` and refuses every forward signed with it. For rotation, add the new public key before AuthProxy signs with it.
 - `clockSkewSeconds` is 30 by default.
 
-With [`forwardedIdentity`](signed-forwarded-identity.md), the signed verifier checks the forward after AuthProxy's signature, which covers both headers. Without it, pass the options to the header handler instead: `microsoftIdentityPlatform({ onBehalfOf })`.
+With [`forwardedIdentity`](signed-forwarded-identity.md), the signed verifier checks the forward after AuthProxy's v1 or v3 signature, which covers both headers. A [version 2 envelope](signed-forwarded-identity.md#configure-v2) never carries an on-behalf session: as in Arc on .NET, an `on-behalf-session` credential, and any on-behalf header under v2, is refused as an unsupported profile. Without `forwardedIdentity`, pass the options to the header handler instead: `microsoftIdentityPlatform({ onBehalfOf })`.
 
 ## What Arc verifies
 
@@ -71,7 +71,7 @@ With [`withChronicle`](../chronicle/index.md), the identity Chronicle records fo
 
 ## Rehearsals
 
-An on-behalf session is pinned to the rehearsal AuthProxy started it in. Arc runs it in the rehearsal a version 3 proof carries, and in production without one. A rehearsal or overrides the session asks for itself are refused with 403 `not-proven`, even where the represented user could select them.
+An on-behalf session is pinned to the rehearsal AuthProxy started it in. Arc runs it in the rehearsal a version 3 proof carries, and in production without one; a version 2 envelope never carries a rehearsal. A rehearsal or overrides the session asks for itself are refused with 403 `not-proven`, even where the represented user could select them.
 
 ## Limits
 

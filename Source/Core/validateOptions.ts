@@ -10,6 +10,7 @@ import type { ObservableQueryOptions } from './queries/ObservableQueryOptions.js
 import { validateTenancy } from './tenancy/validateTenancy.js';
 import { signedForwardedIdentity } from './authentication/forwardedIdentity/signedForwardedIdentity.js';
 import { onBehalfOfVerifier } from './authentication/onBehalfOf/verifyOnBehalfForward.js';
+import { ForwardedIdentityHop } from './authentication/forwardedIdentity/hop/ForwardedIdentityHop.js';
 
 function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): void {
     if (origins !== undefined && !Array.isArray(origins) && typeof origins !== 'function')
@@ -23,13 +24,15 @@ function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): voi
     })) throw new Error('Invalid allowed Origin');
 }
 
+const logTo = (options: ArcOptions) => (message: string): void => {
+    try { options.logger?.(new Error(message), ''); }
+    catch { /* A failing logger never changes authentication. */ }
+};
+
 /** Put the signed forwarded identity verifier first, so a forwarded credential is authenticated by its signature or not at all. */
 function withForwardedIdentity(options: ArcOptions): ArcOptions {
     if (options.forwardedIdentity?.enabled !== true) return options;
-    const log = (message: string): void => {
-        try { options.logger?.(new Error(message), ''); }
-        catch { /* A failing logger never changes authentication. */ }
-    };
+    const log = logTo(options);
     const report = (reason: string, detail?: string): void => log(`A forwarded identity credential was rejected: ${reason}${detail ? ` (${detail})` : ''}`);
     const onBehalfOf = onBehalfOfVerifier(options.onBehalfOf, undefined, problem => log(`On-behalf forwarding is misconfigured: ${problem}`));
     const verifier = signedForwardedIdentity(options.forwardedIdentity, { tenantHeader: options.tenancy?.httpHeader ?? 'x-cratis-tenant-id', report, onBehalfOf });
@@ -38,8 +41,11 @@ function withForwardedIdentity(options: ArcOptions): ArcOptions {
 
 /** Validate input-independent server settings and normalize an identity provider schema. */
 export function validateOptions(options: ArcOptions): {
-    options: ArcOptions; identitySchema: Record<string, unknown> | undefined; observableLimits: ObservableLimits
+    options: ArcOptions; identitySchema: Record<string, unknown> | undefined; observableLimits: ObservableLimits; forwardingHop: ForwardedIdentityHop
 } {
+    // Client certificate admission gates every reader of forwarded identity, signed or not, so it is checked at startup.
+    const forwardingHop = new ForwardedIdentityHop(options.forwardedIdentity?.clientCertificate, logTo(options));
+    forwardingHop.validate();
     const detailsSchema = options.identityDetails?.schema ?? (options.identityDetails?.detailsType
         ? objectSchema(options.identityDetails.detailsType) : undefined);
     const withDetails = detailsSchema && options.identityDetails ? {
@@ -62,7 +68,7 @@ export function validateOptions(options: ArcOptions): {
     const identitySchema = detailsSchema ? z.toJSONSchema(detailsSchema) : undefined;
     const observableLimits = new ObservableLimits(options);
     validateOrigins(options.query?.allowedOrigins);
-    return { options: normalized, identitySchema, observableLimits };
+    return { options: normalized, identitySchema, observableLimits, forwardingHop };
 }
 
 /** Enforce scoped read-side extensions after the service registry has been created. */

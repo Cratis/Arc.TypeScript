@@ -25,6 +25,7 @@ import type { ArtifactMetadata } from './reflection/ArtifactMetadata.js';
 import type { ClassType } from './reflection/ClassType.js';
 import { encode } from './reflection/wireSchema.js';
 import type { NativeRequestContext } from './http/NativeRequestContext.js';
+import type { ForwardedIdentityHop } from './authentication/forwardedIdentity/hop/ForwardedIdentityHop.js';
 import { validateOptions, validateRegistryOptions, validateTransportOptions } from './validateOptions.js';
 import { handleRequest } from './http/handleRequest.js';
 import { createRouteTable } from './http/createRouteTable.js';
@@ -93,6 +94,8 @@ export class ArcServer {
     readonly audit: Audit;
     /** @internal Hosting transport budgets. */
     readonly observableLimits: ObservableLimits;
+    /** @internal Admission of the immediate peer that forwards identity. */
+    readonly forwardingHop: ForwardedIdentityHop;
     readonly #ownsServices: boolean;
     readonly #removeShutdownResource: () => void;
     /** @internal Optional Node WebSocket bridge shutdown. */
@@ -119,6 +122,7 @@ export class ArcServer {
         if (options.localization) serverLocalization.set(this, new RequestLocalization(options.localization));
         this.#identitySchema = validated.identitySchema;
         this.observableLimits = validated.observableLimits;
+        this.forwardingHop = validated.forwardingHop;
         this.discoveryAccess = resolveDiscoveryAccess(this.options);
         const rehearsals = new Rehearsals(options.rehearsals);
         validateRehearsalGates(rehearsals, options);

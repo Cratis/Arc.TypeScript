@@ -1,12 +1,12 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import { IncomingMessage, type Server as HttpServer } from 'node:http';
 import type { Socket } from 'node:net';
 import { createNodeWebSocket } from '@hono/node-ws';
 import type { NodeWebSocket } from '@hono/node-ws';
 import type { Context, Env, Hono, Next } from 'hono';
 import { ObservableHandshakeTimeoutError, prepareObservableUpgrade, serveUpgradedSocket,
-    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders } from '@cratis/arc.core/hosting';
+    withObservableHandshakeTimeout, observableLimits, localizeUpgrade, mergeUpgradeHeaders, nodeRequestTransport } from '@cratis/arc.core/hosting';
 import type { ArcServer, NativeRequestContext } from '@cratis/arc.core';
 
 type SocketBridge = { close(): void; completion: Promise<void> };
@@ -27,7 +27,7 @@ async function prepareHandshake<E extends Env>(context: Context<E>, server: ArcS
     try {
         return await withObservableHandshakeTimeout(async () => {
             const supplied = await native?.(context);
-            const trusted: NativeRequestContext = { ...supplied,
+            const trusted: NativeRequestContext = { ...raw instanceof IncomingMessage ? nodeRequestTransport(raw) : {}, ...supplied,
                 remoteAddress: supplied?.remoteAddress ?? raw.socket?.remoteAddress,
                 secure: supplied?.secure ?? raw.socket?.encrypted === true };
             const request = new Request(url, { headers: context.req.raw.headers });
