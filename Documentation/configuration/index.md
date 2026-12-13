@@ -139,7 +139,7 @@ A body larger than `hosting.maxBodyBytes`, measured by `Content-Length` or while
 | --- | --- | --- |
 | `authentication`, `authenticationSchemes` | `[]` / `{}` | Ordered and named handlers; see [Authentication](../core/authentication.md). |
 | `authorizationPolicies` | `{}` | Named authorization rules, also registered through `addAuthorizationPolicy`. |
-| `forwardedIdentity` | Off | `Cratis:Arc:ForwardedIdentity`: `Enabled`, `Audience` and `Keys` (`KeyId`, `SecretBase64`) verify AuthProxy's signed forwarded identity; see [Signed forwarded identity](../identity/signed-forwarded-identity.md). |
+| `forwardedIdentity` | Off | `Cratis:Arc:ForwardedIdentity`: `Enabled`, `Audience` and `Keys` (`KeyId`, `SecretBase64`) verify AuthProxy's signed forwarded identity v1 and v3; `ClientCertificate` (`Required`, `TrustedCertificateAuthoritiesPath`, `AllowedDnsNames`, `ReloadIntervalSeconds`) admits the forwarding peer; `V2` (`Audience`, `RealmIssuer`, `Keys` with `KeyId` and `PublicKeyPem`, `NonceStore`) verifies v2; see [Signed forwarded identity](../identity/signed-forwarded-identity.md). |
 | `onBehalfOf` | Off | `Cratis:Arc:OnBehalfOf`: `Enabled`, `Issuer`, `Audience`, `Service`, `ClockSkewSeconds` and `SigningKeys` (`KeyId`, `PublicKeyPem`) verify AuthProxy's on-behalf forwards; see [Act on behalf of a user](../identity/acting-on-behalf-of.md). |
 | `nativePrincipal` | `false` | Accept a host-verified principal, never a caller-supplied header; see [Native principal](../hosts/native-principal.md). |
 | `identityDetails` | None | Registers `/.cratis/me`; see [Identity](../identity/index.md). |
