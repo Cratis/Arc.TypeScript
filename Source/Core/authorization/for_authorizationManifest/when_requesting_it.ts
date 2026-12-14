@@ -11,7 +11,7 @@ describe('when requesting the authorization endpoint', () => {
         resetDeclaredRoles();
         const maintainer = defineRole('Maintainer', { operatorOnly: true });
         const server = new ArcServer({ environmentName: 'Development', roles: [maintainer],
-            commands: [defineCommand({ name: 'Rename', namespace: 'Workspaces', schema: z.object({}), authorization: { authenticated: true, roles: ['Maintainer'] }, perform: () => undefined })] });
+            commands: [defineCommand({ name: 'Rename', namespace: 'Workspaces', schema: z.object({}), authorization: { authenticated: true, roles: ['Maintainer'] }, handle: () => undefined })] });
         try {
             const response = (await server.handle(new Request('http://localhost/.cratis/authorization')))!;
             status = response.status;
