@@ -6,3 +6,5 @@
   href: queries.md
 - name: Identity details schema
   href: identity-details-schema.md
+- name: Authorization
+  href: authorization.md

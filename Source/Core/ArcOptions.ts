@@ -41,6 +41,7 @@ import type { TenancyOptions } from './tenancy/TenancyOptions.js';
 import type { LocalizationOptions } from './localization/LocalizationOptions.js';
 import type { RehearsalDeclaration } from './rehearsals/RehearsalDefinition.js';
 import type { SwitchingOptions } from './switching/SwitchingOptions.js';
+import type { RoleReference } from './authorization/Role.js';
 import type { Audit } from './auditing/Audit.js';
 
 /** Options shared by the low-level Arc server and model-bound application builder. */
@@ -65,6 +66,8 @@ export interface ArcOptions {
     introspection?: IntrospectionOptions;
     /** Enable development-only user and tenant providers, independently of discovery access and exception exposure. */
     development?: boolean;
+    /** Roles the application declares beside the ones its commands and queries name, as values, classes or names; served by \`/.cratis/authorization\`. */
+    roles?: readonly RoleReference[];
     /** Low-level command definitions. */
     commands?: readonly CommandDefinition<z.ZodType, unknown>[];
     /** Ordered authorization filters; always run before ordinary command filters and validator dependencies. */

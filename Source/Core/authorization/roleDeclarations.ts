@@ -1,0 +1,69 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import type { Role, RoleDeclaration, RoleOptions, RoleReference } from './Role.js';
+
+const registry = new Map<string, RoleDeclaration>();
+
+function nameOf(reference: RoleReference): string {
+    if (typeof reference === 'string') return reference;
+    if (typeof reference === 'function') return (reference as unknown as typeof Role).roleName ?? reference.name;
+    return reference.name;
+}
+
+function same(a: RoleDeclaration, b: RoleDeclaration): boolean {
+    return a.description === b.description && a.operatorOnly === b.operatorOnly &&
+        a.carries.length === b.carries.length && a.carries.every((name, index) => name === b.carries[index]);
+}
+
+function normalized(name: string, description: string | undefined, carries: readonly RoleReference[] | undefined, operatorOnly: boolean | undefined): RoleDeclaration {
+    if (!name.trim()) throw new Error('A declared role has a blank name');
+    const names = [...new Set((carries ?? []).map(nameOf))].sort();
+    if (names.some(carried => !carried.trim())) throw new Error(`The role '${name}' carries a role with a blank name`);
+    if (names.includes(name)) throw new Error(`The role '${name}' carries itself`);
+    return Object.freeze({ name, description: description ?? '', carries: Object.freeze(names), operatorOnly: operatorOnly ?? false });
+}
+
+/**
+ * Declare a role as a value, for use where a role name is expected.
+ *
+ * @param name The claim value of the role.
+ * @param options What the role is for, what it carries and whether only the operator may assign it.
+ * @returns The declaration.
+ */
+export function defineRole(name: string, options: RoleOptions = {}): RoleDeclaration {
+    return register(normalized(name, options.description, options.carries, options.operatorOnly));
+}
+
+/** The declaration a role reference stands for; a name stands for a role that says nothing more. */
+export function declarationOf(reference: RoleReference): RoleDeclaration {
+    if (typeof reference === 'string') return normalized(reference, undefined, undefined, undefined);
+    if (typeof reference === 'function') {
+        const role = reference as unknown as typeof Role;
+        return normalized(nameOf(reference), role.description, role.carries, role.operatorOnly);
+    }
+    return reference;
+}
+
+/** The name of a role reference, the claim value the role is checked by. */
+export function roleNameOf(reference: RoleReference): string {
+    return nameOf(reference);
+}
+
+/** Record a declaration so the authorization manifest can say it, refusing a second one that says something else. */
+export function register(declaration: RoleDeclaration): RoleDeclaration {
+    const existing = registry.get(declaration.name);
+    if (existing && !same(existing, declaration))
+        throw new Error(`The role '${declaration.name}' is declared more than once with different descriptions, carried roles or operator restriction`);
+    registry.set(declaration.name, existing ?? declaration);
+    return declaration;
+}
+
+/** The roles declared so far, as values and as classes used in a declaration, ordered by name. */
+export function declaredRoles(): readonly RoleDeclaration[] {
+    return [...registry.values()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+/** Forget what was declared; for tests. */
+export function resetDeclaredRoles(): void {
+    registry.clear();
+}

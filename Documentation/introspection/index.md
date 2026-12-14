@@ -11,6 +11,7 @@ Ask the running Arc.TypeScript server for the command routes and input schemas y
 | --- | --- |
 | [`GET /.cratis/commands`](commands.md) | Every command, with its route and payload schema |
 | [`GET /.cratis/queries`](queries.md) | Every query, with its route, full name, and arguments schema |
+| [`GET /.cratis/authorization`](authorization.md) | The declared roles and the roles, policies and anonymity of every command and query |
 | [`GET /.cratis/identity-details/schema`](identity-details-schema.md) | The JSON Schema of the identity details `/.cratis/me` returns |
 
 ## What it exposes, and to whom
