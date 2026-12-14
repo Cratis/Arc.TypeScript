@@ -40,7 +40,7 @@ The counterpart of `[QueryHttpMethod]` is the `httpMethod` option: `@query({ htt
 | --- | --- | --- | --- |
 | `@authorize()` | class, `@query()` method | Requires an authenticated caller | `[Authorize]` |
 | `@authorize('Policy')` or `@authorize({ policy?, roles?, schemes? })` | class, `@query()` method | Requires a policy, any listed role, and/or a named scheme | `[Authorize(Policy = ...)]` |
-| `@roles('A', 'B')` | class, `@query()` method | Requires at least one of the roles | `[Roles]` |
+| `@roles('A', 'B')` | class, `@query()` method | Requires at least one of the roles; a role is a name, a `defineRole(...)` value or a class that extends `Role` | `[Roles]`, `[Roles<T>]` |
 | `@allowAnonymous()` | class, `@query()` method | Allows everyone | `[AllowAnonymous]` |
 
 Stacked declarations on the same target must all pass; an explicit query method declaration replaces its read-model class declaration. Without method decorators, the class declaration applies. Command authorization belongs on its class: decorators on `handle()`, `provide()`, any other command method, or a non-query static method fail at build.

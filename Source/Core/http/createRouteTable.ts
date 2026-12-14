@@ -129,7 +129,7 @@ export function createRouteTable(options: ArcOptions, discoveryAccess: Discovery
         const routes = new Map<string, Operation>();
         const names = new Set<string>();
         const endpoints = new Map<string, string>([
-            ['/.cratis/commands', 'GET'], ['/.cratis/queries', 'GET'],
+            ['/.cratis/commands', 'GET'], ['/.cratis/queries', 'GET'], ['/.cratis/authorization', 'GET'],
             ['/.cratis/identity-details/schema', 'GET'], ['/.cratis/users', 'GET'],
             ['/.cratis/tenants', 'GET'], ['/.cratis/context', 'GET'], ['/openapi.json', 'GET'],
             ['/.cratis/queries/ws', 'GET'], ['/.cratis/queries/sse', 'GET'],
@@ -140,9 +140,9 @@ export function createRouteTable(options: ArcOptions, discoveryAccess: Discovery
         if (discoveryAccess.mapped && availability) endpoints.set(RehearsalRoutes.availabilityModel, 'GET');
         if (Switching.isOffered(options.switching)) endpoints.set(RehearsalRoutes.selectable, 'GET');
         const reserved = new Set([...endpoints.keys(), '/.cratis/me', ...Object.values(RehearsalRoutes)]);
-        if (!discoveryAccess.mapped) for (const path of ['/.cratis/commands', '/.cratis/queries',
+        if (!discoveryAccess.mapped) for (const path of ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization',
             '/.cratis/identity-details/schema', '/.cratis/users', '/.cratis/tenants', '/.cratis/context', '/openapi.json']) endpoints.delete(path);
-        if (options.introspection?.enabled === false) for (const path of ['/.cratis/commands', '/.cratis/queries', '/openapi.json'])
+        if (options.introspection?.enabled === false) for (const path of ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization', '/openapi.json'])
             endpoints.delete(path);
         for (const operation of [...commands, ...queries]) {
             const name = `${operation.namespace ?? ''}.${operation.name}`.toLowerCase();
