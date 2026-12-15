@@ -20,6 +20,7 @@ export type { EventSourceReference } from './EventSourceReference.js';
 export type { EventSourceSelector } from './EventSourceSelector.js';
 export { notAudited } from './notAudited.js';
 export { EventsWithConcurrencyScopes, eventsWithConcurrencyScopes } from './EventsWithConcurrencyScopes.js';
+export { EventsWithSchedules, eventsWithSchedules } from './EventsWithSchedules.js';
 export type { ChronicleRegistration } from './ChronicleOptions.js';
 export type { ChronicleStoreSource } from './ChronicleStores.js';
 export type { ChronicleCommandDefinition } from './ChronicleCommandDefinition.js';

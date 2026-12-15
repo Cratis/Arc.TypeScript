@@ -6,9 +6,10 @@ import { getSubjectPropertyName } from '@cratis/chronicle/compliance';
 import type { AppendOptions, ConcurrencyScope, EventForEventSourceId } from '@cratis/chronicle/eventSequences';
 import type { CommandContext, CommandResponseValueHandler } from '@cratis/arc.core';
 import { acknowledgeCommandCommit } from '@cratis/arc.core/hosting';
-import { checkResults } from './ChronicleCommand.js';
+import { checkResults, checkScheduledResults } from './ChronicleCommand.js';
 import type { ChronicleStoreSource } from './ChronicleStores.js';
 import { EventsWithConcurrencyScopes } from './EventsWithConcurrencyScopes.js';
+import { EventsWithSchedules } from './EventsWithSchedules.js';
 import { eventRoutingFor } from './eventRouting.js';
 import { ChronicleUnitOfWork } from './ChronicleUnitOfWork.js';
 import { EventSourceIdResponse } from './eventSourceIdResponse.js';
@@ -28,16 +29,20 @@ function eventLike(value: unknown): boolean {
 export class ChronicleResponseHandler implements CommandResponseValueHandler {
     constructor(private readonly runtime: ChronicleStoreSource) {}
     canHandle(_context: CommandContext, value: unknown): boolean {
-        if (value instanceof AggregateRootCommitResult || value instanceof EventsWithConcurrencyScopes) return true;
+        if (value instanceof AggregateRootCommitResult || value instanceof EventsWithConcurrencyScopes || value instanceof EventsWithSchedules) return true;
         if (Array.isArray(value)) return value.length === 0 || value.some(eventLike);
         return eventLike(value);
     }
     async handle(context: CommandContext, value: unknown) {
         if (value instanceof AggregateRootCommitResult) value.aggregate.assertUnstaged(value);
         const exact = value instanceof EventsWithConcurrencyScopes ? value : undefined;
+        const scheduled = value instanceof EventsWithSchedules ? value : undefined;
         const values = value instanceof AggregateRootCommitResult ? value.events.map(eventForEventSourceId) :
-            exact ? [...exact.events] : Array.isArray(value) ? [...value] : [value];
-        if (!values.length) return;
+            exact ? [...exact.events] : scheduled ? [...scheduled.events] : Array.isArray(value) ? [...value] : [value];
+        if (!values.length) {
+            if (scheduled?.schedules.length) throw new Error('A command that schedules an event must also append one; use scheduleAppend on the event log to schedule alone');
+            return;
+        }
         const store = await this.runtime.getStore(context);
         if (!values.every(item => isRegisteredEvent(store, isRoutedEvent(item) ? item.event : item)))
             throw new Error('Every appended event must be registered in the selected Chronicle event store');
@@ -82,14 +87,17 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
         context.signal.throwIfAborted();
         const options: AppendOptions = { correlationId: context.correlationId,
             ...(Object.keys(scopes).length ? { concurrencyScopes: scopes } : {}) };
+        const schedules = scheduled?.schedules ?? [];
         const unit = ChronicleUnitOfWork.active();
         if (unit) {
-            unit.stage(store, context, entries, options);
+            unit.stage(store, context, entries, options, schedules);
             if (value instanceof AggregateRootCommitResult) value.aggregate.stage(entries.length);
             return;
         }
-        const results = await store.eventLog.appendMany(entries, options);
-        const outcome = checkResults(results, entries.length);
+        // Schedules commit in the events' own transaction, so they are sent with the events in one append.
+        const written = schedules.length > 0 ? await store.eventLog.appendManyWithSchedules(entries, [...schedules], options) : undefined;
+        const results = written ? written.events : await store.eventLog.appendMany(entries, options);
+        const outcome = written ? checkScheduledResults(written, entries.length) : checkResults(results, entries.length);
         if (!outcome) {
             acknowledgeCommandCommit(context);
             if (value instanceof AggregateRootCommitResult) value.aggregate.stage(entries.length);

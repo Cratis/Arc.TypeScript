@@ -2,11 +2,11 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IEventStore } from '@cratis/chronicle';
-import type { AppendOptions, ConcurrencyScope, EventForEventSourceId } from '@cratis/chronicle/eventSequences';
+import type { AppendOptions, ConcurrencyScope, EventForEventSourceId, ScheduledEvent } from '@cratis/chronicle/eventSequences';
 import type { CommandContext, CommandResult } from '@cratis/arc.core';
 import { recordFailure } from '@cratis/arc.core/hosting';
 import { CommandCommitDisposition } from '@cratis/arc.core';
-import { checkResults } from './ChronicleCommand.js';
+import { checkResults, checkScheduledResults } from './ChronicleCommand.js';
 import type { AggregateRoot } from './AggregateRoot.js';
 import { waitForProjectionCompletion } from './waitForProjectionCompletion.js';
 
@@ -17,6 +17,7 @@ export class ChronicleUnitOfWork {
     readonly #entries: EventForEventSourceId[] = [];
     readonly #aggregates = new Set<AggregateRoot>();
     readonly #scopes: Record<string, ConcurrencyScope> = {};
+    readonly #schedules = new Map<string, ScheduledEvent>();
     #store?: IEventStore;
     #nestedFailure = false;
     #completed = false;
@@ -30,7 +31,8 @@ export class ChronicleUnitOfWork {
         return unit && !unit.#completed ? unit : undefined;
     }
     static run<T>(unit: ChronicleUnitOfWork, work: () => Promise<T>): Promise<T> { return current.run(unit, work); }
-    stage(store: IEventStore, context: CommandContext, entries: readonly EventForEventSourceId[], options: AppendOptions): void {
+    stage(store: IEventStore, context: CommandContext, entries: readonly EventForEventSourceId[], options: AppendOptions,
+        schedules: readonly ScheduledEvent[] = []): void {
         if (this.#completed) throw new Error('Cannot stage events in a completed Chronicle unit of work');
         if (context.tenantId !== this.context.tenantId || context.correlationId !== this.context.correlationId)
             throw new Error('Nested Chronicle commands must share tenant and correlation ID');
@@ -44,6 +46,14 @@ export class ChronicleUnitOfWork {
             this.#scopes[name] = scope;
         }
         this.#entries.push(...entries);
+        // A key staged again replaces the earlier schedule, as the kernel replaces a pending one.
+        for (const schedule of schedules) this.#schedules.set(schedule.key, schedule);
+    }
+    #refuseSchedulesWithoutEvents(result: CommandResult): CommandResult {
+        this.disposition = CommandCommitDisposition.NotCommitted;
+        return { ...result, response: undefined, isValid: false, isSuccess: false,
+            exceptionMessages: [...result.exceptionMessages, 'A command that schedules an event must also append one; use scheduleAppend on the event log to schedule alone'],
+            hasExceptions: true };
     }
     nestedCompleted(result: CommandResult): CommandResult {
         if (this.#completed) throw new Error('Cannot complete a nested command in a completed Chronicle unit of work');
@@ -57,15 +67,20 @@ export class ChronicleUnitOfWork {
         if (this.#nestedFailure) return { ...result, response: undefined,
             exceptionMessages: [...result.exceptionMessages, 'Nested Chronicle command failed; staged events were discarded'],
             hasExceptions: true, isSuccess: false };
-        if (!this.#entries.length) return result;
+        if (!this.#entries.length) return this.#schedules.size > 0 ? this.#refuseSchedulesWithoutEvents(result) : result;
         const entries = [...this.#entries];
+        const schedules = [...this.#schedules.values()];
         const options: AppendOptions = { correlationId: this.context.correlationId,
             ...(Object.keys(this.#scopes).length ? { concurrencyScopes: { ...this.#scopes } } : {}) };
         try {
             this.context.signal.throwIfAborted();
             this.disposition = CommandCommitDisposition.Unknown;
-            const appended = await this.#store!.eventLog.appendMany(entries, options);
-            const outcome = checkResults(appended, entries.length);
+            // Schedules commit in the events' own transaction, so they travel with the events.
+            const written = schedules.length > 0
+                ? await this.#store!.eventLog.appendManyWithSchedules([...entries], schedules, options)
+                : undefined;
+            const appended = written ? written.events : await this.#store!.eventLog.appendMany(entries, options);
+            const outcome = written ? checkScheduledResults(written, entries.length) : checkResults(appended, entries.length);
             if (!outcome) {
                 this.disposition = CommandCommitDisposition.Committed;
                 await waitForProjectionCompletion(appended, completionTimeoutMs, this.context.signal);
