@@ -12,7 +12,7 @@ This is a batch on one event log, sent with the SDK's `appendMany`. It is not a 
 | How | Joins the batch | What the command result means |
 | --- | --- | --- |
 | Return events from `handle()` | Yes | The final verdict, after the batch is sent |
-| Return `eventsWithConcurrencyScopes(...)` or `eventForEventSourceId(...)` | Yes | Same |
+| Return `eventsWithConcurrencyScopes(...)`, `eventsWithSchedules(...)` or `eventForEventSourceId(...)` | Yes | Same |
 | `aggregate.apply(...)` on a [command aggregate](../aggregates/injecting-into-commands.md) | Yes, whether or not you return `aggregate.commit()` | Same |
 | An SDK `eventLog.append(...)` inside `handle()` | No; it is appended immediately | Nothing about that append |
 | A low-level `defineChronicleCommand` | No; it appends on its own | Its own result |

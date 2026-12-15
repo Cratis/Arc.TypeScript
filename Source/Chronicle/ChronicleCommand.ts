@@ -49,6 +49,27 @@ function appendRejection(results: readonly AppendResult[]): ValidationResult[] {
 }
 
 /** Fail closed for transport errors, missing/mixed acknowledgments and unknown outcomes. */
+/**
+ * Reads the result of an append that carried scheduled appends. A refused schedule refuses the whole append, so nothing was
+ * appended or scheduled and the command is rejected like any other refusal.
+ * @param written - What Chronicle answered.
+ * @param expected - How many events were appended.
+ * @returns A rejection, or `undefined` when everything was appended and scheduled.
+ */
+export function checkScheduledResults(
+    written: { readonly events: readonly AppendResult[]; readonly errors: readonly string[]; readonly isSuccess: boolean },
+    expected: number): Outcome<never> | undefined {
+    const refusal = written.errors.find(error => error === 'SchedulesRefused' || error === 'SchedulesDelivering');
+    if (refusal === 'SchedulesDelivering') {
+        return rejected(validation('A schedule of this command is being delivered right now. Try again in a moment.', [], 'schedulesDelivering', 3));
+    }
+    if (refusal === 'SchedulesRefused') {
+        const reasons = written.errors.filter(error => error !== 'SchedulesRefused').join(' ');
+        return rejected(validation(`A schedule of this command was refused: ${reasons}`, [], 'schedulesRefused', 3));
+    }
+    return checkResults(written.events, expected);
+}
+
 export function checkResults(results: readonly AppendResult[], expected: number): Outcome<never> | undefined {
     if (results.some(result => typeof result.isSuccess !== 'boolean')) throw new Error('Chronicle returned an unknown append result');
     if (results.some(result => result.isSuccess && (result.constraintViolations.length || result.concurrencyViolation || result.errors.length))) {
