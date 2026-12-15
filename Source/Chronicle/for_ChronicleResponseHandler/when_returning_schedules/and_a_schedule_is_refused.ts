@@ -11,7 +11,7 @@ describe('when a schedule is refused', given(a_command_that_schedules, setup => 
         try {
             const result = await app.server.executeCommand('GrantTrial', { id: 'vessel-1' }, context());
             result.isSuccess.should.equal(false);
-            result.validationResults[0].reason.should.equal('schedulesRefused');
+            result.validationResults[0]?.reason.should.equal('schedulesRefused');
         } finally { await app.dispose(); }
     });
     it('should tell a key being delivered from a refusal, so a client may retry', async () => {
@@ -20,7 +20,7 @@ describe('when a schedule is refused', given(a_command_that_schedules, setup => 
         try {
             const result = await app.server.executeCommand('GrantTrial', { id: 'vessel-1' }, context());
             result.isSuccess.should.equal(false);
-            result.validationResults[0].reason.should.equal('schedulesDelivering');
+            result.validationResults[0]?.reason.should.equal('schedulesDelivering');
         } finally { await app.dispose(); }
     });
 }));
