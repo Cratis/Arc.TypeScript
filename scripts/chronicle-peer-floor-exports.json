@@ -1,5 +1,5 @@
 {
-  "version": "6.83.0",
+  "version": "6.86.0",
   "exports": {
     "@cratis/chronicle": [
       "AddBuilder",
@@ -20,6 +20,7 @@
       "BranchStatus",
       "Branches",
       "BranchesNotSupported",
+      "CancelScheduledAppendStatus",
       "Causation",
       "CausationManager",
       "CausationType",
@@ -179,6 +180,9 @@
       "RemovedWithBuilder",
       "ReplayState",
       "ResolvedEventRouting",
+      "ScheduleAppendStatus",
+      "ScheduledAppendState",
+      "ScheduledAppendsNotSupported",
       "SecurityMetadataResolver",
       "SecurityMetadataType",
       "SetBuilder",
@@ -211,6 +215,7 @@
       "WellKnownSinks",
       "WellKnownTelemetryNames",
       "addFrom",
+      "appendWithSchedulesCapability",
       "artifacts",
       "auditing",
       "batchSize",
@@ -385,6 +390,7 @@
       "replay",
       "runsIn",
       "runsInBranch",
+      "scheduledAppendsCapability",
       "schemas",
       "seeder",
       "seeding",
@@ -465,6 +471,7 @@
       "unique"
     ],
     "@cratis/chronicle/eventSequences": [
+      "CancelScheduledAppendStatus",
       "CompleteStreamError",
       "ConcurrencyScopeStrategies",
       "EventLog",
@@ -472,7 +479,12 @@
       "EventSequenceId",
       "EventSequenceNumber",
       "NamedTagsWithRegisteredEventSourceNotSupported",
-      "TransactionalEventSequence"
+      "ScheduleAppendStatus",
+      "ScheduledAppendState",
+      "ScheduledAppendsNotSupported",
+      "TransactionalEventSequence",
+      "appendWithSchedulesCapability",
+      "scheduledAppendsCapability"
     ],
     "@cratis/chronicle/eventStoreSubscriptions": [
       "EventStoreSubscriptionBuilder",
