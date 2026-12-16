@@ -3,10 +3,12 @@
 
 name: Publish
 
-# Never cancel a release in flight: a run may already have tagged and released but not finished publishing.
+# Never cancel or drop a release: `queue: max` keeps up to 100 pending runs and starts them in order, where the
+# default keeps one pending run and cancels an older pending one. A run may already have tagged and released but not
+# finished publishing, so `cancel-in-progress` stays out; GitHub rejects `queue: max` combined with it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 on:
   workflow_dispatch:
