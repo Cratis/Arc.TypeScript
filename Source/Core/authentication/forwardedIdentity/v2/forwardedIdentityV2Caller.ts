@@ -67,6 +67,7 @@ export async function forwardedIdentityV2Caller(verification: Extract<ForwardedI
     if (!isHttpsUri(context.issuer!) || !canonicalUuidV4.test(context.subject!)) return { refusal: 'invalid-account-key' };
     const principal = principalFromClient(verification.principal.client, verification.principal.subject);
     // The claims are this principal's own; the client principal can never carry the person claim, which is reserved.
-    (principal.claims as Record<string, string>)[ForwardedIdentityV2Claims.person] = person;
+    principal.claims[ForwardedIdentityV2Claims.person] = person;
+    principal.claimValues[ForwardedIdentityV2Claims.person] = [person];
     return { principal, tenant: context.tenantTargets[0] };
 }

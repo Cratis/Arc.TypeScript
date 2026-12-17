@@ -14,6 +14,14 @@ function ownClaim(principal: Principal | undefined, name: string): unknown {
     return claims !== null && typeof claims === 'object' && !Array.isArray(claims) && Object.hasOwn(claims, name)
         ? (claims as Record<string, unknown>)[name] : undefined;
 }
+
+function isTenantMember(principal: Principal | undefined, claim: string, tenant: string): boolean {
+    const claimValues = principal?.isAuthenticated ? principal.claimValues : undefined;
+    const memberships = claimValues && Object.hasOwn(claimValues, claim) ? claimValues[claim] ?? [] : [ownClaim(principal, claim)];
+    return memberships.some(value => typeof value === 'string' && value.length > 0 &&
+        value.split(',').some(member => member.trim().toLowerCase() === tenant));
+}
+
 export function resolveConfiguredTenant(request: Request, principal: Principal | undefined, native: NativeRequestContext | undefined, options: TenancyOptions, header: string): string | undefined {
     const url = new URL(request.url);
     let selected: string | undefined;
@@ -40,9 +48,7 @@ export function resolveConfiguredTenant(request: Request, principal: Principal |
     if (selected !== undefined && selected !== '') selected = tenantId(selected);
     else selected = undefined;
     if (!selected && options.required) throw new TenantRequestError(400);
-    if (selected && options.membershipClaim) {
-        const memberships = ownClaim(principal, options.membershipClaim);
-        if (typeof memberships !== 'string' || !memberships || !memberships.split(',').map(value => value.trim().toLowerCase()).includes(selected)) throw new TenantRequestError(403);
-    }
+    if (selected && options.membershipClaim && !isTenantMember(principal, options.membershipClaim, selected))
+        throw new TenantRequestError(403);
     return selected;
 }

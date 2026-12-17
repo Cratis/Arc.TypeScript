@@ -51,6 +51,15 @@ Arc's `Principal` has `id`, `roles`, `isAuthenticated`, and optional `name`, `sc
 
 Narrow the value before you use it, as the `Finance` policy above does. Arc freezes the claim dictionary, so no step of the pipeline can change it.
 
+For forwarded identities, including AuthProxy, `principal.claimValues` is a read-only dictionary of all values for each claim type. Use it to check group membership: a caller with `groups` claims for `FinanceTeam` and `Support` passes the following policy even though `principal.claims` still records only `Support` for `groups`.
+
+```typescript
+builder.addAuthorizationPolicy('FinanceTeam', principal =>
+    principal.claimValues?.groups?.includes('FinanceTeam') ?? false);
+```
+
+Other authentication handlers may leave `claimValues` unset. If a claims transformation replaces `claims`, return a new `claimValues` dictionary when you still want to provide the multi-valued view; Arc discards the old one.
+
 You can read the principal wherever you need it:
 
 - In a policy, from the `principal` argument.
