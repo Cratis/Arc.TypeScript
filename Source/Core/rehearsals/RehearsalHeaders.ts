@@ -5,6 +5,8 @@
 export const RehearsalHeaders = {
     /** Selects the rehearsal a request runs in. Absent means production. */
     rehearsal: 'x-cratis-rehearsal',
+    /** The rehearsal a client expects to run in: a rehearsal name, or `production`. It never selects one; a mismatch is refused with 409. */
+    expectedRehearsal: 'x-cratis-expected-rehearsal',
     /** Names an application branch. Never selectable from outside: Arc never reads it from a caller. */
     branch: 'x-cratis-branch',
     /** The caller's availability overrides, encoded as `v1.<manifestVersion>.<bits>`. */

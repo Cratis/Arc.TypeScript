@@ -14,6 +14,7 @@ import type { Switching } from '../switching/Switching.js';
 import { isElevatedRehearsalContext, type RehearsalContext } from './RehearsalContext.js';
 import type { AcceptedRehearsal } from './RehearsalResolution.js';
 import { RehearsalNotAllowed } from './RehearsalNotAllowed.js';
+import { RehearsalMismatch, rehearsalMismatchOf } from './RehearsalMismatch.js';
 import { RehearsalTrust } from './RehearsalTrust.js';
 import { RehearsalHeaders } from './RehearsalHeaders.js';
 import { RehearsalRefusal, rehearsalRefusalWireForm } from './RehearsalRefusal.js';
@@ -74,6 +75,7 @@ async function auditRefusal(host: RehearsalAdmissionHost, request: Request, refu
  * server-sent event streams are admitted the same way.
  * @param tenant Resolves the tenant of the request on first use; defaults to the tenant of the context.
  * @throws {@link RehearsalNotAllowed} when the request asks for a rehearsal it may not run in.
+ * @throws {@link RehearsalMismatch} when the request expects another rehearsal than the one it runs in.
  */
 export async function admitRehearsal(host: RehearsalAdmissionHost, request: Request, context: ExecutionContext,
     tenant: () => Promise<string | undefined> = () => Promise.resolve(context.tenantId)): Promise<RehearsalContext> {
@@ -84,6 +86,8 @@ export async function admitRehearsal(host: RehearsalAdmissionHost, request: Requ
         await auditRefusal(host, request, resolution.refusal, context, tenant);
         throw new RehearsalNotAllowed(resolution.refusal);
     }
+    const mismatch = rehearsalMismatchOf(request.headers.get(RehearsalHeaders.expectedRehearsal), resolution.rehearsal?.name);
+    if (mismatch !== undefined) throw new RehearsalMismatch(mismatch);
     const admitted: RehearsalContext = Object.freeze({ rehearsal: resolution.rehearsal, overrides: await decode(host, resolution, context.correlationId),
         overridePermission: resolution.overridePermission, trust: resolution.trust });
     const span = trace.getActiveSpan();
