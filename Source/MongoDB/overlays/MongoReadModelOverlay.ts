@@ -137,9 +137,48 @@ export const defaultEventStoreDatabase = (database: string | undefined) => (name
 
 /** The stages applying a query's filter, sort, skip, limit and projection after the overlay's stages. */
 export function queryStages(filter: object, options: { sort?: unknown; skip?: number; limit?: number; projection?: unknown } | undefined): Document[] {
-    const sort = options?.sort;
-    if (sort !== undefined && (typeof sort !== 'object' || sort === null || Array.isArray(sort) || sort instanceof Map))
-        throw new TypeError('MongoDB reads in a rehearsal or branch take a sort object of field names and 1 or -1');
-    return [{ $match: filter }, ...sort && Object.keys(sort).length ? [{ $sort: sort }] : [], ...options?.skip ? [{ $skip: options.skip }] : [],
+    const sort = orderedSort(options?.sort);
+    return [{ $match: filter }, ...sort ? [{ $sort: sort }] : [], ...options?.skip ? [{ $skip: options.skip }] : [],
         ...options?.limit ? [{ $limit: options.limit }] : [], ...options?.projection ? [{ $project: options.projection }] : []];
+}
+
+/**
+ * The fields of a sort in precedence order, from the forms the MongoDB driver takes for a find: a field name, a list of field
+ * names, a `[field, direction]` pair, a list of pairs, a Map or an object. A Map keeps the order of fields an object would
+ * reorder, such as numeric names. Text-score `$meta` sorts need a `$text` match first, which the merged layers cannot provide.
+ */
+function orderedSort(sort: unknown): Map<string, 1 | -1> | undefined {
+    if (sort === undefined || sort === null) return undefined;
+    const ordered = new Map<string, 1 | -1>();
+    for (const [field, direction] of sortEntries(sort)) {
+        if (typeof direction === 'object' && direction !== null && '$meta' in direction)
+            throw new TypeError('MongoDB reads in a rehearsal or branch cannot sort by $meta: a text score needs $text as the first stage');
+        ordered.set(`${field as string}`, sortDirection(direction));
+    }
+    return ordered.size ? ordered : undefined;
+}
+
+function sortEntries(sort: unknown): [unknown, unknown][] {
+    if (typeof sort === 'string') return [[sort, 1]];
+    if (sort instanceof Map) return [...sort as Map<unknown, unknown>];
+    if (!Array.isArray(sort)) {
+        if (typeof sort !== 'object' || sort === null) throw new TypeError(`Invalid MongoDB sort: ${String(sort)}`);
+        return Object.entries(sort);
+    }
+    if (Array.isArray(sort[0])) return sort as [unknown, unknown][];
+    if (sort.length === 2 && isDirection(sort[1])) return [[sort[0], sort[1]]];
+    return sort.map(field => [field, 1]);
+}
+
+function isDirection(direction: unknown): boolean {
+    try { sortDirection(direction); return true; }
+    catch { return false; }
+}
+
+function sortDirection(direction: unknown): 1 | -1 {
+    switch (`${direction as string}`.toLowerCase()) {
+        case '1': case 'asc': case 'ascending': return 1;
+        case '-1': case 'desc': case 'descending': return -1;
+        default: throw new TypeError(`Invalid MongoDB sort direction: ${JSON.stringify(direction)}`);
+    }
 }
