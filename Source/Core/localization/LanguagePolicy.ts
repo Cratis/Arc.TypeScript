@@ -28,6 +28,19 @@ export class LanguagePolicy {
         return base ? this.matchBase(base, available) : undefined;
     }
 
+    /**
+     * The supported language a tag selects, or its nearest supported parent, without trying a regional descendant.
+     * A supported tag walks its own parents; aliases resolve only a tag that is not supported itself.
+     */
+    matchSelfOrParent(tag: string, available: (tag: string) => boolean): string | undefined {
+        const base = baseTag(tag);
+        if (!base) return undefined;
+        for (let candidate = this.#spelling.has(base) ? base : this.#aliases.resolve(base); candidate; candidate = parent(candidate)) {
+            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
+        }
+        return undefined;
+    }
+
     accept(header: string): { selected?: string; fallback: string } {
         const ranges = preferences(header, this.#aliases);
         const available = (tag: string): boolean => eligible(ranges, tag);

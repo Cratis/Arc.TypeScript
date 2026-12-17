@@ -32,7 +32,8 @@ export class MessageCatalogs {
     message(id: string, tag: string, policy?: LanguagePolicy): string | undefined {
         const available = (language: string): boolean => this.#byLanguage.get(language)?.has(id) === true;
         const lookup = (language: string): string | undefined => this.#byLanguage.get(language.toLowerCase())?.get(id);
-        const selected = policy ? policy.match(tag, available) ?? policy.fallback : tag;
+        // The selected language or its supported parent, then the default and English: never a regional descendant.
+        const selected = policy ? policy.matchSelfOrParent(tag, available) ?? policy.fallback : tag;
         return lookup(selected) ?? lookup('en');
     }
 }

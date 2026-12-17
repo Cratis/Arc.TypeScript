@@ -61,6 +61,8 @@ describe('when reading MongoDB read models in a rehearsal', given(a_replica_set,
         const page = await inScope(rehearsing(), tasks => tasks.queryPage({}, { paging: { page: 0, pageSize: 2 },
             sorting: { field: 'title', direction: SortDirection.Descending } }));
         [page.totalItems, page.items.map(_ => _.title)].should.deep.equal([3, ['d', 'b in staging']]);
+        (await inScope(rehearsing(), tasks => tasks.find({}, { sort: [['title', -1], ['_id', 1]] }))).map(_ => _.title)
+            .should.deep.equal(['d', 'b in staging', 'a']);
         (titles(await inScope(context.context('acme'), tasks => tasks.find()))).should.deep.equal(['a', 'b', 'c']);
     });
 
