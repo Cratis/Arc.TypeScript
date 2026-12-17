@@ -8,8 +8,8 @@ A tool that lists who may do what in a product, such as an operator console or a
 ```json
 {
   "roles": [
-    { "name": "Maintainer", "description": "Runs the workspace", "carries": ["Reader"], "operatorOnly": false },
-    { "name": "Reader", "description": "", "carries": [], "operatorOnly": false }
+    { "name": "Maintainer", "description": "Runs the workspace", "carries": ["Reader"], "operatorOnly": false, "systemOwner": false },
+    { "name": "Reader", "description": "", "carries": [], "operatorOnly": false, "systemOwner": false }
   ],
   "operations": [
     { "kind": "Command", "name": "Workspaces.Rename", "roles": ["Maintainer"], "policies": [], "scopes": [], "allowsAnonymous": false }
@@ -22,6 +22,7 @@ A tool that lists who may do what in a product, such as an operator console or a
 | `roles` | The declared roles and every role an operation names, ordered by name; a role nobody declared has an empty description |
 | `roles[].carries` | The roles a holder of the role also holds |
 | `roles[].operatorOnly` | Whether only the operator of the product may assign the role |
+| `roles[].systemOwner` | Whether the role is for the organization that owns the solution: surfaced and assignable only in the system owner tenant |
 | `operations` | The commands and queries, ordered by kind and name; the built-in endpoints are left out |
 | `operations[].roles`, `policies` | What the operation names; `scopes` is always empty in Arc.TypeScript |
 | `operations[].allowsAnonymous` | Whether callers that are not signed in are allowed |
@@ -45,5 +46,7 @@ const reader = defineRole('Reader', { description: 'Reads the workspace' });
 @roles(Maintainer, reader)
 class Rename { /* ... */ }
 ```
+
+A role for the organization that owns the solution, such as its support staff, is a system owner role. Extend `SystemOwnerRole` or call `defineSystemOwnerRole('Support', { description: '...' })`. It is surfaced and assignable only in the system owner tenant, and a holder there holds it in every tenant they enter. It is not `operatorOnly`, which says who may assign a role rather than where.
 
 A role used in `@roles` is declared by being used. A role that no operation names, for example one only the identity service grants, goes in the `roles` option of the application. Declaring the same role twice with different content throws.
