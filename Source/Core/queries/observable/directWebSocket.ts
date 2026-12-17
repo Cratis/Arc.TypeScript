@@ -13,6 +13,7 @@ import { Severity } from '../../validation/Severity.js';
 import { isObservableOperation } from './ObservableOperation.js';
 import { resolveConnectionContext } from './resolveConnectionContext.js';
 import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
+import { RehearsalMismatch } from '../../rehearsals/RehearsalMismatch.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 import type { WebSocketTransport } from './WebSocketTransport.js';
 
@@ -68,7 +69,7 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
                 throw new AggregateError(failures.map(outcome => outcome.reason), 'Observable WebSocket failed');
         } finally { await session.close(); }
     } catch (error) {
-        if (error instanceof RehearsalNotAllowed) {
+        if (error instanceof RehearsalNotAllowed || error instanceof RehearsalMismatch) {
             try { await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) }); }
             catch { /* The connection has already failed; the refusal cannot be delivered. */ }
             return;

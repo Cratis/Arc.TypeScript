@@ -9,6 +9,7 @@ export type { RehearsalChronicleSettings, RehearsalDeclaration, RehearsalDefinit
 export { RehearsalHeaders } from './RehearsalHeaders.js';
 export { RehearsalInstances } from './RehearsalInstances.js';
 export { isValidRehearsalName, physicalRehearsalName, reservedRehearsalNames } from './RehearsalName.js';
+export { RehearsalMismatch, productionRehearsalWireForm, rehearsalMismatchOf } from './RehearsalMismatch.js';
 export { RehearsalNotAllowed } from './RehearsalNotAllowed.js';
 export { RehearsalRefusal, rehearsalRefusalWireForm, type RehearsalRefusalWireForm } from './RehearsalRefusal.js';
 export type { AcceptedRehearsal, RefusedRehearsal, RehearsalResolution } from './RehearsalResolution.js';
