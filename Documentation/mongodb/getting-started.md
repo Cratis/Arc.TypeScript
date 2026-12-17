@@ -123,6 +123,8 @@ await items.native.insertOne(items.codec.serialize(task));
 
 Encoding through `codec` keeps the stored document in the shape reads expect. See [Serializers](serializers.md#write-through-the-driver).
 
+Write only to models your application owns. A model that a Chronicle projection or reducer builds (a class decorated with `@readModel()`, `@projection()`, `@reducer()` or a model-bound projection decorator) is changed by appending events, never through its collection. With type information, [ARCCHR0041](../code-analysis/ARCCHR0041.md) warns about such a write. It does not require a different collection type or injection: you keep using the same token.
+
 ## Related
 
 - [Serializers](serializers.md)

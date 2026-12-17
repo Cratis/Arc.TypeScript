@@ -31,4 +31,9 @@ describe('when configuring the Arc rules', () => {
         (recommended.rules?.['arc-core/arcchr0010'] === undefined).should.equal(true);
         (typeChecked.rules?.['arc-core/arcchr0010'] === 'error').should.equal(true);
     });
+
+    it('should warn about read model writes only with type information', () => {
+        (recommended.rules?.['arc-core/arcchr0041'] === undefined).should.equal(true);
+        (typeChecked.rules?.['arc-core/arcchr0041'] === 'warn').should.equal(true);
+    });
 });

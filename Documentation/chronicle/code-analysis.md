@@ -24,6 +24,7 @@ ESLint reports enabled rules as errors, including analogs of .NET warnings.
 | ARCCHR0008, data annotations `[Key]` | Warning | N/A |
 | [ARCCHR0009](../code-analysis/ARCCHR0009.md), secret-looking command property | Warning | ESLint analog for names not masked at runtime |
 | [ARCCHR0010](../code-analysis/ARCCHR0010.md), raw GUID response | Warning | Type-checked ESLint analog |
+| [ARCCHR0041](../code-analysis/ARCCHR0041.md), write to a Chronicle-backed read model | Warning | Type-checked ESLint analog |
 
 - **ARCCHR0001:** `this.on(EventClass, handler)` registers a typed callback; duplicate handlers throw.
   No `On` method-signature convention exists.
