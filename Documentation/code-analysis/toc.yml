@@ -30,6 +30,8 @@
   href: ARCCHR0009.md
 - name: ARCCHR0010 Guid response
   href: ARCCHR0010.md
+- name: ARCCHR0041 Read model write
+  href: ARCCHR0041.md
 - name: Missing field
   href: missing-field.md
 - name: Declared field
