@@ -28,10 +28,17 @@ export class LanguagePolicy {
         return base ? this.matchBase(base, available) : undefined;
     }
 
-    /** The supported language a tag selects, or its nearest supported parent, without trying a regional descendant. */
+    /**
+     * The supported language a tag selects, or its nearest supported parent, without trying a regional descendant.
+     * A supported tag walks its own parents; aliases resolve only a tag that is not supported itself.
+     */
     matchSelfOrParent(tag: string, available: (tag: string) => boolean): string | undefined {
         const base = baseTag(tag);
-        return base ? this.matchSelfOrParentOfBase(base, available) : undefined;
+        if (!base) return undefined;
+        for (let candidate = this.#spelling.has(base) ? base : this.#aliases.resolve(base); candidate; candidate = parent(candidate)) {
+            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
+        }
+        return undefined;
     }
 
     accept(header: string): { selected?: string; fallback: string } {
@@ -49,9 +56,11 @@ export class LanguagePolicy {
     }
 
     private matchBase(base: string, available: (tag: string) => boolean): string | undefined {
-        const matched = this.matchSelfOrParentOfBase(base, available);
-        if (matched) return matched;
+        if (this.#spelling.has(base) && available(base)) return this.#spelling.get(base);
         const resolved = this.#aliases.resolve(base);
+        for (let candidate = resolved; candidate; candidate = parent(candidate)) {
+            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
+        }
         let unique: string | undefined;
         for (const [candidate, tag] of this.#spelling) {
             if (!candidate.startsWith(`${resolved}-`) || !available(candidate)) continue;
@@ -59,14 +68,6 @@ export class LanguagePolicy {
             unique = tag;
         }
         return unique;
-    }
-
-    private matchSelfOrParentOfBase(base: string, available: (tag: string) => boolean): string | undefined {
-        if (this.#spelling.has(base) && available(base)) return this.#spelling.get(base);
-        for (let candidate = this.#aliases.resolve(base); candidate; candidate = parent(candidate)) {
-            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
-        }
-        return undefined;
     }
 }
 

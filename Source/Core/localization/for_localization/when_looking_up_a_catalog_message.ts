@@ -17,3 +17,10 @@ it.each([
     ['the default over a regional descendant', 'de',
         { en: { 'app.saved': 'Saved' }, de: { 'app.saved': 'Gespeichert' }, 'fr-CA': { 'app.saved': 'Enregistré (CA)' } }, 'fr', 'Gespeichert']
 ])('should look up %s', (_, languageDefault, catalog, tag, expected) => expect(lookup(languageDefault, catalog, tag)).toBe(expected));
+
+it('should look up the parent of a supported language its alias would send to a regional descendant', () => {
+    const catalogs = new MessageCatalogs();
+    catalogs.add({ en: { 'app.saved': 'Saved' }, zh: { 'app.saved': '已保存' }, 'zh-Hant-TW': { 'app.saved': '已儲存 (TW)' } });
+    const policy = new LanguagePolicy({ languages: ['en', 'zh', 'zh-Hant', 'zh-Hant-TW'], default: 'en', aliases: { 'zh-Hant': 'zh-Hant-TW' } });
+    expect(catalogs.message('app.saved', 'zh-Hant', policy)).toBe('已保存');
+});
