@@ -49,4 +49,6 @@ class Rename { /* ... */ }
 
 A role for the organization that owns the solution, such as its support staff, is a system owner role. Extend `SystemOwnerRole` or call `defineSystemOwnerRole('Support', { description: '...' })`. It is surfaced and assignable only in the system owner tenant, and a holder there holds it in every tenant they enter. It is not `operatorOnly`, which says who may assign a role rather than where.
 
-A role used in `@roles` is declared by being used. A role that no operation names, for example one only the identity service grants, goes in the `roles` option of the application. Declaring the same role twice with different content throws.
+The manifest lists roles declared in this application's `roles` option and roles used by its operations. Using a role class or a value from `defineRole` in `@roles` includes its metadata. Using only a string names the role without declaring metadata. To include metadata for a role used only by name, or to include a role that no operation names, pass the declaration in the application's `roles` option.
+
+Conflicting declarations of the same role are rejected within one application. Two applications in the same process can declare the same role differently.
