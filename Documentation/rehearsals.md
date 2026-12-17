@@ -96,6 +96,16 @@ A request asking for a rehearsal it may not use is refused, never run in product
 | `undeclared` | The name is invalid, repeated, or not declared | |
 | `not-proven` | Behind [`forwardedIdentity`](identity/signed-forwarded-identity.md), no version 3 proof covers the rehearsal | |
 
+### Expecting a rehearsal
+
+A client can state the rehearsal it expects to run in with the `x-cratis-expected-rehearsal` header: a rehearsal name, or `production`. The generated proxies in `@cratis/arc` send it once an identity has loaded. Arc checks it once the rehearsal is resolved and allowed, before the request is audited and before any handler runs. When the request runs in another rehearsal, Arc refuses it with 409 and names the rehearsal the request runs in, so a page loaded in one rehearsal never writes into another after a switch:
+
+```json
+{ "refusal": "rehearsal-mismatch", "effective": "production" }
+```
+
+The value is matched without regard to case or surrounding whitespace. Without the header, the request makes no claim and runs as before. An empty value or a header sent more than once is a mismatch. The header never selects a rehearsal; `x-cratis-rehearsal` does. A refused rehearsal still answers its 403 first. An observable upgrade or SSE stream answers 409 with the same body, and a hub WebSocket closes with 1008.
+
 ### Settings
 
 Everything is off by default. Bind the settings from `Cratis:Arc:Switching`, or set them in code:

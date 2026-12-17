@@ -34,6 +34,7 @@ import { handleRehearsalDiscovery, handleSelectableRehearsals } from './handleRe
 import { admitRehearsal } from '../rehearsals/admitRehearsal.js';
 import { RehearsalHeaders } from '../rehearsals/RehearsalHeaders.js';
 import { RehearsalNotAllowed } from '../rehearsals/RehearsalNotAllowed.js';
+import { RehearsalMismatch } from '../rehearsals/RehearsalMismatch.js';
 import { rehearsalRefusalWireForm } from '../rehearsals/RehearsalRefusal.js';
 import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
 import { AuditTelemetry } from '../auditing/AuditTelemetry.js';
@@ -158,6 +159,7 @@ async function executeRequest({ server, bindings, request, native, path, operati
     } catch (error) {
         // Every refused request answers the same body as Arc on .NET, commands and queries included.
         if (error instanceof RehearsalNotAllowed) return response.send({ refusal: rehearsalRefusalWireForm(error.refusal) }, 403);
+        if (error instanceof RehearsalMismatch) return response.send(error.body, error.status);
         if (error instanceof TenantRequestError) {
             const refused = error.status !== 400;
             if (!operation) return response.send({ error: error.status === 403 ? 'Forbidden' : error.status === 401 ? 'Unauthorized' : 'Invalid tenant request' },
