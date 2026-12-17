@@ -20,6 +20,6 @@ describe('when requesting the authorization endpoint', () => {
     });
     afterEach(() => resetDeclaredRoles());
     it('should answer', () => status.should.equal(200));
-    it('should serve the declared roles', () => body.roles.should.deep.equal([{ name: 'Maintainer', description: '', carries: [], operatorOnly: true }]));
+    it('should serve the declared roles', () => body.roles.should.deep.equal([{ name: 'Maintainer', description: '', carries: [], operatorOnly: true, systemOwner: false }]));
     it('should serve what the operations require', () => body.operations.should.deep.equal([{ kind: 'Command', name: 'Workspaces.Rename', roles: ['Maintainer'], policies: [], scopes: [], allowsAnonymous: false }]));
 });

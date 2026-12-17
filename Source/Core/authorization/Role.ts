@@ -11,6 +11,8 @@ export interface RoleDeclaration {
     readonly carries: readonly string[];
     /** Whether only the operator of the product may assign the role. */
     readonly operatorOnly: boolean;
+    /** Whether the role is for the organization that owns the solution: surfaced and assignable only in the system owner tenant. */
+    readonly systemOwner: boolean;
 }
 
 /** The ways to say what the role of a declaration is. */
@@ -21,6 +23,8 @@ export interface RoleOptions {
     carries?: readonly RoleReference[];
     /** Whether only the operator may assign the role. */
     operatorOnly?: boolean;
+    /** Whether the role is for the system owner. Prefer `defineSystemOwnerRole`. */
+    systemOwner?: boolean;
 }
 
 /**
@@ -41,6 +45,20 @@ export abstract class Role {
     static carries?: readonly RoleReference[];
     /** Whether only the operator may assign the role. */
     static operatorOnly?: boolean;
+    /**
+     * Whether the role is for the organization that owns the solution. It is surfaced and assignable only in the system
+     * owner tenant, and a holder there holds it in every tenant they enter. Extend `SystemOwnerRole` to say it.
+     */
+    static systemOwner?: boolean;
+}
+
+/**
+ * A role for the organization that owns the solution, such as the staff of the company that runs a service for its customers.
+ * Whatever manages role assignments, such as Cratis Identity, surfaces it and lets it be assigned only in the system owner
+ * tenant. It grants the role to nobody and is not the same as `operatorOnly`, which says who may assign a role rather than where.
+ */
+export abstract class SystemOwnerRole extends Role {
+    static override systemOwner = true;
 }
 
 /** A role as the types accept it: a name, a declaration or a class that extends `Role`. */
