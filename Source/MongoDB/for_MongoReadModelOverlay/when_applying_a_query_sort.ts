@@ -17,7 +17,8 @@ describe('when applying a query sort in a rehearsal or branch', () => {
     it('should sort ascending by a list of field names', () => sortOf(['title', 'year']).should.deep.equal([['title', 1], ['year', 1]]));
     it('should sort by a single pair', () => sortOf(['year', -1]).should.deep.equal([['year', -1]]));
     it.each([[{}], [[]], [new Map()]])('should not sort for an empty sort (%o)', sort => sortOf(sort).should.deep.equal([]));
-    it('should refuse a text score sort', () => (() => queryStages({}, { sort: { score: { $meta: 'textScore' } } }))
-        .should.throw(TypeError, '$meta'));
+    it.each([[{ score: { $meta: 'textScore' } }], [['score', { $meta: 'textScore' }]]])('should refuse a text score sort (%o)', sort =>
+        (() => queryStages({}, { sort })).should.throw(TypeError, '$meta'));
+    it('should refuse a natural order sort', () => (() => queryStages({}, { sort: { $natural: 1 } })).should.throw(TypeError, '$natural'));
     it('should refuse an unknown direction', () => (() => queryStages({}, { sort: [['title', 2]] })).should.throw(TypeError, 'direction'));
 });

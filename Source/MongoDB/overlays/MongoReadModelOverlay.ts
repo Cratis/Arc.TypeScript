@@ -145,14 +145,17 @@ export function queryStages(filter: object, options: { sort?: unknown; skip?: nu
 /**
  * The fields of a sort in precedence order, from the forms the MongoDB driver takes for a find: a field name, a list of field
  * names, a `[field, direction]` pair, a list of pairs, a Map or an object. A Map keeps the order of fields an object would
- * reorder, such as numeric names. Text-score `$meta` sorts need a `$text` match first, which the merged layers cannot provide.
+ * reorder, such as numeric names. Text-score `$meta` sorts need a `$text` match first, which the merged layers cannot provide,
+ * and the merged documents have no `$natural` order.
  */
 function orderedSort(sort: unknown): Map<string, 1 | -1> | undefined {
     if (sort === undefined || sort === null) return undefined;
     const ordered = new Map<string, 1 | -1>();
     for (const [field, direction] of sortEntries(sort)) {
-        if (typeof direction === 'object' && direction !== null && '$meta' in direction)
+        if (isMeta(direction))
             throw new TypeError('MongoDB reads in a rehearsal or branch cannot sort by $meta: a text score needs $text as the first stage');
+        if (field === '$natural')
+            throw new TypeError('MongoDB reads in a rehearsal or branch cannot sort by $natural: the merged documents have no natural order');
         ordered.set(`${field as string}`, sortDirection(direction));
     }
     return ordered.size ? ordered : undefined;
@@ -166,8 +169,12 @@ function sortEntries(sort: unknown): [unknown, unknown][] {
         return Object.entries(sort);
     }
     if (Array.isArray(sort[0])) return sort as [unknown, unknown][];
-    if (sort.length === 2 && isDirection(sort[1])) return [[sort[0], sort[1]]];
+    if (sort.length === 2 && (isDirection(sort[1]) || isMeta(sort[1]))) return [[sort[0], sort[1]]];
     return sort.map(field => [field, 1]);
+}
+
+function isMeta(direction: unknown): boolean {
+    return typeof direction === 'object' && direction !== null && '$meta' in direction;
 }
 
 function isDirection(direction: unknown): boolean {
