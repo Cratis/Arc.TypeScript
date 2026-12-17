@@ -28,6 +28,12 @@ export class LanguagePolicy {
         return base ? this.matchBase(base, available) : undefined;
     }
 
+    /** The supported language a tag selects, or its nearest supported parent, without trying a regional descendant. */
+    matchSelfOrParent(tag: string, available: (tag: string) => boolean): string | undefined {
+        const base = baseTag(tag);
+        return base ? this.matchSelfOrParentOfBase(base, available) : undefined;
+    }
+
     accept(header: string): { selected?: string; fallback: string } {
         const ranges = preferences(header, this.#aliases);
         const available = (tag: string): boolean => eligible(ranges, tag);
@@ -43,11 +49,9 @@ export class LanguagePolicy {
     }
 
     private matchBase(base: string, available: (tag: string) => boolean): string | undefined {
-        if (this.#spelling.has(base) && available(base)) return this.#spelling.get(base);
+        const matched = this.matchSelfOrParentOfBase(base, available);
+        if (matched) return matched;
         const resolved = this.#aliases.resolve(base);
-        for (let candidate = resolved; candidate; candidate = parent(candidate)) {
-            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
-        }
         let unique: string | undefined;
         for (const [candidate, tag] of this.#spelling) {
             if (!candidate.startsWith(`${resolved}-`) || !available(candidate)) continue;
@@ -55,6 +59,14 @@ export class LanguagePolicy {
             unique = tag;
         }
         return unique;
+    }
+
+    private matchSelfOrParentOfBase(base: string, available: (tag: string) => boolean): string | undefined {
+        if (this.#spelling.has(base) && available(base)) return this.#spelling.get(base);
+        for (let candidate = this.#aliases.resolve(base); candidate; candidate = parent(candidate)) {
+            if (this.#spelling.has(candidate) && available(candidate)) return this.#spelling.get(candidate);
+        }
+        return undefined;
     }
 }
 
