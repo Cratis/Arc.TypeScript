@@ -4,6 +4,16 @@ import type { AuthenticationHandler } from './AuthenticationHandler.js';
 import type { Principal } from '../identity/Principal.js';
 import { AuthenticationStatus } from './AuthenticationStatus.js';
 
+function snapshotClaimValues(values: NonNullable<Principal['claimValues']>): Principal['claimValues'] {
+    const snapshot = Object.create(null) as Record<string, readonly string[]>;
+    for (const [type, entries] of Object.entries(values)) {
+        if (!Array.isArray(entries) || entries.some(value => typeof value !== 'string'))
+            throw new Error('Authentication handler returned an invalid principal');
+        snapshot[type] = Object.freeze([...entries]);
+    }
+    return Object.freeze(snapshot);
+}
+
 export function verifiedPrincipal(principal: Principal): Principal {
     if (!principal || principal.isAuthenticated !== true || typeof principal.id !== 'string' ||
         !Array.isArray(principal.roles) || principal.roles.some(role => typeof role !== 'string')) {
@@ -15,7 +25,10 @@ export function verifiedPrincipal(principal: Principal): Principal {
     const copiedClaims = claims !== null && typeof claims === 'object' && !Array.isArray(claims) &&
         (Object.getPrototypeOf(claims) === Object.prototype || Object.getPrototypeOf(claims) === null)
         ? Object.freeze(Object.fromEntries(Object.entries(claims))) : claims;
-    return Object.freeze({ ...principal, roles: Object.freeze([...principal.roles]), ...(claims !== undefined ? { claims: copiedClaims } : {}) });
+    const claimValues = principal.claimValues;
+    return Object.freeze({ ...principal, roles: Object.freeze([...principal.roles]),
+        ...(claims !== undefined ? { claims: copiedClaims } : {}),
+        ...(claimValues === undefined ? {} : { claimValues: snapshotClaimValues(claimValues) }) });
 }
 export async function authenticate(request: Request, handlers: readonly AuthenticationHandler[],
     schemes?: readonly string[]): Promise<{ principal?: Principal; failed: boolean }> {

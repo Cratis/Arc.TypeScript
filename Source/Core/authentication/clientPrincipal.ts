@@ -36,17 +36,23 @@ export function decodeBase64Utf8(encoded: string): string | undefined {
 }
 
 /** Build the Arc principal of a client principal, identified by the subject the ingress forwarded. */
-export function principalFromClient(client: ClientPrincipal, id: string): Principal {
-    const claims: Record<string, string> = Object.create(null) as Record<string, string>;
+export function principalFromClient(client: ClientPrincipal, id: string) {
+    const claims = Object.create(null) as Record<string, string>;
+    const claimValues = Object.create(null) as Record<string, string[]>;
+    const add = (type: string, value: string): void => {
+        claims[type] = value;
+        (claimValues[type] ??= []).push(value);
+    };
     const roles = [...client.userRoles];
     for (const claim of client.claims) if (!reserved(claim.typ)) {
-        claims[claim.typ] = claim.val;
+        add(claim.typ, claim.val);
         if (claim.typ === microsoftIdentityClaims.role) roles.push(claim.val);
     }
-    claims[microsoftIdentityClaims.name] = client.userDetails;
-    claims[microsoftIdentityClaims.nameIdentifier] = id;
-    claims.sub = id;
-    if (client.identityProvider.trim()) claims[microsoftIdentityClaims.provider] = client.identityProvider;
-    // .NET accepts both userRoles and role claims in the serialized claim list.
-    return { id, name: client.userDetails, roles, isAuthenticated: true, claims };
+    add(microsoftIdentityClaims.name, client.userDetails);
+    add(microsoftIdentityClaims.nameIdentifier, id);
+    add('sub', id);
+    if (client.identityProvider.trim()) add(microsoftIdentityClaims.provider, client.identityProvider);
+    // .NET includes userRoles as claims too; keep the original claim dictionary unchanged.
+    if (client.userRoles.length) (claimValues[microsoftIdentityClaims.role] ??= []).push(...client.userRoles);
+    return { id, name: client.userDetails, roles, isAuthenticated: true, claims, claimValues } satisfies Principal;
 }
