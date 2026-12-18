@@ -2,8 +2,9 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { currentReadModelOverlay, SortDirection } from '@cratis/arc.core';
 import type { ReadModelOverlay } from '@cratis/arc.core';
-import { asc, desc, eq, getTableColumns } from 'drizzle-orm';
+import { asc, desc, eq, getTableColumns, is } from 'drizzle-orm';
 import type { Column, SQL, Subquery, Table } from 'drizzle-orm';
+import { getTableConfig, pgTable, PgSchema, PgTable } from 'drizzle-orm/pg-core';
 import { InvalidQuerySort, QueryPagingRequired, queryPage } from '@cratis/arc.core';
 import type { QueryOptions, QueryPage } from '@cratis/arc.core';
 import type { DrizzleDatabase } from './DrizzleDatabase.js';
@@ -11,10 +12,13 @@ import type { DrizzleFilter } from './DrizzleFilter.js';
 import { DrizzleModelCodec } from './DrizzleModelCodec.js';
 import type { DrizzleChangeNotifications } from './DrizzleChangeNotifications.js';
 import type { DrizzleObservationBinding } from './DrizzleObservationBinding.js';
+import type { DrizzleObservationLease } from './DrizzleObservationLease.js';
 import { DrizzleObservable } from './DrizzleObservable.js';
 import { DrizzleObservationSession } from './DrizzleObservationSession.js';
+import { DrizzleDialect } from './DrizzleDialect.js';
 import { DrizzleReadModelOverlay } from './overlays/DrizzleReadModelOverlay.js';
 import type { DrizzleOverlaySettings } from './overlays/DrizzleReadModelOverlay.js';
+import { chronicleSuffixedName } from './overlays/chronicleSuffixedName.js';
 
 // Each Drizzle driver implements these query-builder operations and maps selected columns on execute.
 type SelectQuery = {
@@ -111,16 +115,51 @@ export class DrizzleReadModels<T extends object> {
         return { page, pageSize };
     }
 
-    private observeWith<Value>(read: () => Promise<Value>): DrizzleObservable<Value> {
+    private listenForChanges(overlay: ReadModelOverlay | undefined, changed: (catchup?: boolean) => void,
+        fail: (error: Error) => void, complete: () => void): DrizzleObservationLease | (() => void) {
+        const { notifications, tenant, postgresql } = this.#binding!;
+        if (!postgresql) return notifications.listen(tenant, this.table, changed);
+        const base = postgresql.acquire(tenant, this.database, this.table, changed, fail, complete);
+        if (!overlay || overlay.isProduction || !is(this.table, PgTable)) return base;
+
+        const { name, schema } = getTableConfig(this.table);
+        const layers = new Set<DrizzleObservationLease>();
+        let released = false;
+        const listenToLayer = async (suffix: string): Promise<void> => {
+            const layerName = chronicleSuffixedName(name, suffix, DrizzleDialect.PostgreSQL);
+            let lease: DrizzleObservationLease | undefined;
+            const skip = (error: unknown): void => {
+                if (lease && !layers.delete(lease)) return;
+                lease?.release();
+                if (!released) console.warn(`Drizzle observation skipped PostgreSQL overlay table '${layerName}'`, error);
+            };
+            try {
+                const layer = schema === undefined ? pgTable(layerName, {}) : new PgSchema(schema).table(layerName, {});
+                lease = postgresql.acquire(tenant, this.database, layer, changed, skip);
+                layers.add(lease);
+                await lease.ready;
+            } catch (error) { skip(error); }
+        };
+        // Layers not ready at subscription are skipped until the next subscription.
+        const ready = base.ready.then(async () => {
+            if (!released) await Promise.all(overlay.suffixes.map(listenToLayer));
+        });
+        return { ...base, ready, release: () => {
+            released = true;
+            for (const layer of layers) layer.release();
+            layers.clear();
+            base.release();
+        } };
+    }
+
+    private observeWith<Value>(overlay: ReadModelOverlay | undefined, read: () => Promise<Value>): DrizzleObservable<Value> {
         const canStart = (): void => {
             if (this.#disposed || this.#signal?.aborted) throw new Error('Drizzle read models have been disposed');
             if (!this.#binding?.notifications.enabled && !this.#binding?.postgresql) throw new Error(
                 'Drizzle observation is not enabled; set observation: DrizzleObservation.InProcess in withDrizzle');
         };
         const observable = new DrizzleObservable<Value>(onClose => new DrizzleObservationSession(read,
-            (changed, fail, complete) => this.#binding!.postgresql ? this.#binding!.postgresql.acquire(this.#binding!.tenant,
-                this.database, this.table, changed, fail, complete) : this.#binding!.notifications.listen(this.#binding!.tenant, this.table, changed),
-            this.#signal, onClose), canStart,
+            (changed, fail, complete) => this.listenForChanges(overlay, changed, fail, complete), this.#signal, onClose), canStart,
         () => this.#observations.add(observable), () => this.#observations.delete(observable));
         return observable;
     }
@@ -128,7 +167,7 @@ export class DrizzleReadModels<T extends object> {
     /** Experimental: observe a complete small result; overflow fails instead of emitting a truncated list. */
     observe(filter?: DrizzleFilter): DrizzleObservable<T[]> {
         const overlay = this.currentOverlay();
-        return this.observeWith(async () => {
+        return this.observeWith(overlay, async () => {
             const items = await this.select(filter, undefined, this.maxPageSize + 1, 0, overlay);
             if (items.length > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true,
                 `The result exceeds the maximum of ${this.maxPageSize} items; narrow the filter, or use observePage through defineObservableQuery for paged results`);
@@ -140,7 +179,7 @@ export class DrizzleReadModels<T extends object> {
     observePage(filter: DrizzleFilter, options: QueryOptions): DrizzleObservable<QueryPage<T>> {
         const { page, pageSize } = this.validatePage(options);
         const overlay = this.currentOverlay();
-        return this.observeWith(async () => {
+        return this.observeWith(overlay, async () => {
             for (let attempt = 0; attempt < 3; attempt++) {
                 const total = await this.count(filter, overlay);
                 if (!options.paging && total > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
@@ -156,7 +195,7 @@ export class DrizzleReadModels<T extends object> {
     observeById(key: string): DrizzleObservable<T | null> {
         if (this.keys.length !== 1) throw new Error('Drizzle command read models require a single primary key');
         const overlay = this.currentOverlay();
-        return this.observeWith(() => this.byId(key, overlay));
+        return this.observeWith(overlay, () => this.byId(key, overlay));
     }
 
     private readonly abort = (): void => { void this[Symbol.asyncDispose](); };

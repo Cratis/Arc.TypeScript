@@ -104,7 +104,7 @@ A client can state the rehearsal it expects to run in with the `x-cratis-expecte
 { "refusal": "rehearsal-mismatch", "effective": "production" }
 ```
 
-The value is matched without regard to case or surrounding whitespace. Without the header, the request makes no claim and runs as before. An empty value or a header sent more than once is a mismatch. The header never selects a rehearsal; `x-cratis-rehearsal` does. A refused rehearsal still answers its 403 first. An observable upgrade or SSE stream answers 409 with the same body, and a hub WebSocket closes with 1008.
+The value is matched without regard to case or surrounding whitespace. Without the header, the request makes no claim and runs as before. An empty value or a header sent more than once is a mismatch. The header never selects a rehearsal; `x-cratis-rehearsal` does. A refused rehearsal still answers its 403 first. An observable upgrade or SSE stream answers 409 with the same body, and a hub or direct query WebSocket that is already open closes with 1008 `Rehearsal mismatch`.
 
 ### Settings
 

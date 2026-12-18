@@ -26,7 +26,7 @@ Import `TenantResolverType` from `@cratis/arc.core`. For a single-tenant applica
 | --- | --- |
 | `resolverType` / `sources` | One source (defaults to `header` when `tenancy` is supplied) / an ordered list; they cannot be combined |
 | `required` | An unresolved tenant answers 400 |
-| `membershipClaim` | A selected tenant requires an authenticated principal whose own claim of this name, a comma-separated list, includes it; otherwise 403 |
+| `membershipClaim` | A selected tenant requires an authenticated principal whose own claim of this name includes it; otherwise 403. Each value can be a comma-separated list, and Arc checks every value for repeated forwarded claims. |
 | `queryParameter`, `claimType`, `fixedTenantId`, `baseDomain` | Per-source settings |
 
 ## Validation rules

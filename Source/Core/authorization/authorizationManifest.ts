@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { authorizationRequirements } from './authorizationRequirements.js';
-import { declarationOf, declaredRoles, register } from './roleDeclarations.js';
+import { declarationOf, registerManifestRole, roleDeclarationsFor } from './roleDeclarations.js';
 import type { Authorization } from './Authorization.js';
 import type { RoleDeclaration, RoleReference } from './Role.js';
 
@@ -62,9 +62,12 @@ function operationOf(source: ManifestSource): AuthorizationManifestOperation {
  * @returns The manifest.
  */
 export function authorizationManifest(operations: readonly ManifestSource[], declared: readonly RoleReference[] = []): AuthorizationManifest {
-    for (const reference of declared) register(declarationOf(reference));
-    const roles = new Map(declaredRoles().map(role => [role.name, role]));
-    const listed = operations.filter(operation => !operation.internal).map(operationOf)
+    const sources = operations.filter(operation => !operation.internal);
+    const requirements = sources.flatMap(operation => authorizationRequirements(operation.authorization));
+    const roles = new Map<string, RoleDeclaration>();
+    for (const declaration of [...declared.map(declarationOf), ...requirements.flatMap(roleDeclarationsFor)])
+        registerManifestRole(roles, declaration);
+    const listed = sources.map(operationOf)
         .sort((a, b) => ordinal(a.kind, b.kind) || ordinal(a.name, b.name));
     for (const operation of listed) for (const name of operation.roles)
         if (!roles.has(name)) roles.set(name, declarationOf(name));

@@ -69,7 +69,12 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
                 throw new AggregateError(failures.map(outcome => outcome.reason), 'Observable WebSocket failed');
         } finally { await session.close(); }
     } catch (error) {
-        if (error instanceof RehearsalNotAllowed || error instanceof RehearsalMismatch) {
+        if (error instanceof RehearsalMismatch) {
+            // Like the hub: a page loaded in another rehearsal learns why, instead of reading a refusal as unauthorized.
+            transport.close(1008, 'Rehearsal mismatch');
+            return;
+        }
+        if (error instanceof RehearsalNotAllowed) {
             try { await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) }); }
             catch { /* The connection has already failed; the refusal cannot be delivered. */ }
             return;
