@@ -70,6 +70,21 @@ export function register(declaration: RoleDeclaration): RoleDeclaration {
     return declaration;
 }
 
+/**
+ * The declaration a role referenced only by name stands for: the process-wide declaration when exactly one says
+ * something about it, otherwise a role that says nothing more.
+ *
+ * @param name The role name.
+ * @returns The declaration.
+ * @throws When the process holds declarations of the name that disagree, since the name alone cannot say which applies.
+ */
+export function declarationForName(name: string): RoleDeclaration {
+    const entries = inventory.get(name) ?? [];
+    if (entries.length > 1)
+        throw new Error(`The role '${name}' is referenced by name but declared more than once with different descriptions, carried roles, operator restriction or system owner marker; reference the declaration instead of the name`);
+    return entries[0] ?? declarationOf(name);
+}
+
 /** Associate typed declarations with the authorization requirement that uses them. */
 export function attachRoleDeclarations(requirement: Authorization, declarations: readonly RoleDeclaration[]): Authorization {
     if (declarations.length) declarationsByRequirement.set(requirement, declarations.map(register));
@@ -89,12 +104,12 @@ export function registerManifestRole(declarations: Map<string, RoleDeclaration>,
 }
 
 /**
- * The process-wide inventory of role values and declarations used in decorators, ordered by name.
- * Different declarations of the same name from different applications can coexist here.
+ * The process-wide inventory of role values and declarations used in decorators, one per name, ordered by name.
+ * When applications in the process declare a name differently, the first declaration is listed.
  * @deprecated To read the roles of an application, use its authorization manifest instead.
  */
 export function declaredRoles(): readonly RoleDeclaration[] {
-    return [...inventory.values()].flat().sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return [...inventory.values()].map(entries => entries[0]!).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
 
 /** Forget the process-wide inventory; for tests. */
