@@ -16,3 +16,12 @@ describe('when analyzing a query with a caller identity parameter', () => {
         [...files.values()].join('\n').should.not.include('userId');
     });
 });
+
+describe('when analyzing a caller identity parameter that is not a string', () => {
+    const number = resolve(import.meta.dirname, 'given/identity_number_project');
+    let failure: Error | undefined;
+    beforeEach(() => {
+        try { analyzeSource(resolve(number, 'tsconfig.json'), resolve(number, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
+    });
+    it('should fail generation, naming the parameter', () => { (failure?.message ?? '').should.contain('userId').and.contain('string'); });
+});

@@ -6,7 +6,7 @@ import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import { isObservableOperation } from './ObservableOperation.js';
 import { ObservableSubscriptionLimitError } from './ObservableSubscriptionLimitError.js';
 import { ObservableTransportError } from './ObservableTransportError.js';
-import { callerIdentityUnavailable, refuseBeforeBinding } from '../callerIdentity.js';
+import { refuseBeforeBinding } from '../callerIdentity.js';
 import { bindHubRequest } from './parseHubRequest.js';
 import { HubFrameType } from './HubFrameType.js';
 import type { HubRequest } from './HubRequest.js';
@@ -39,19 +39,12 @@ export class HubSubscriptionRunner {
                 this.onCompleted();
                 return HubSubscriptionOutcome.Invalid;
             }
-            if (refuseBeforeBinding(operation.callerIdentities, this.context, !!this.server.options.availability)) {
+            if (refuseBeforeBinding(operation.callerIdentities, this.context)) {
                 await this.output.send({ type: HubFrameType.Unauthorized, ...tag });
                 this.onCompleted();
                 return HubSubscriptionOutcome.Unauthorized;
             }
-            let bound: ReturnType<typeof bindHubRequest>;
-            try { bound = bindHubRequest(this.request, operation); }
-            catch (error) {
-                // Availability is decided first: the pipeline refuses an unidentified caller after it, never as invalid.
-                if (!callerIdentityUnavailable(operation.callerIdentities, this.context)) throw error;
-                bound = { input: {}, options: {} };
-            }
-            const { input, options } = bound;
+            const { input, options } = bindHubRequest(this.request, operation);
             const session = await (onStartupFailure
                 ? this.server.openInitialSseQuery(this.request.queryName, input, this.context, options)
                 : this.server.openObservableQuery(this.request.queryName, input, this.context, options));

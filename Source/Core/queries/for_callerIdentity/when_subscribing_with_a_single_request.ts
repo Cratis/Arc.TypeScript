@@ -43,20 +43,17 @@ describe('when an identified caller subscribes with a single GET and a malformed
 for (const who of refusedCallers) {
     for (const { name, request } of payloads) {
         describe(`when ${who} subscribes with a single GET and ${name}`, () => {
-            let types: (HubFrameType | undefined)[]; let status: number;
+            let status: number; let body: string;
             beforeEach(async () => {
                 const hub = await callerHost();
                 try {
                     const response = await fetch(`${hub.origin}${subscribe(request)}`, { headers: as(who) });
-                    status = response.status;
-                    const stream = frames(response);
-                    types = [(await stream.next())?.type, (await stream.next())?.type];
-                    await stream.cancel();
+                    status = response.status; body = await response.text();
                 } finally { await hub.close(); }
             });
-            it('should open the stream and answer unauthorized, never a bad request', () => {
-                status.should.equal(200);
-                types.should.deep.equal([HubFrameType.Connected, HubFrameType.Unauthorized]);
+            it('should be refused as forbidden before the stream opens, never as a bad request', () => {
+                status.should.equal(403);
+                body.should.equal('');
             });
             it('should not invoke the query', () => { invocations.length.should.equal(0); });
         });

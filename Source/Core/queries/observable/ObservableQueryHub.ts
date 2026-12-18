@@ -168,11 +168,12 @@ export class ObservableQueryHub {
             const identity = await resolveConnectionContext(this.server, request, native);
             if (initial && this.stopping) return this.closedSse();
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
-            if (initial?.unvalidated) {
-                // The payload was malformed: only an unidentified caller may be answered as unauthorized instead of 400.
+            if (initial) {
+                // An unidentified caller is refused with 403 before the stream opens, whatever the payload; a malformed payload
+                // from an identified caller (or for another query) is still a 400.
                 const guarded = guardedHubOperation(this.server, initial.request);
-                if (!guarded || !callerIdentityUnavailable(guarded.callerIdentities, identity.context))
-                    return new Response(null, { status: 400 });
+                if (guarded && callerIdentityUnavailable(guarded.callerIdentities, identity.context)) return new Response(null, { status: 403 });
+                if (initial.unvalidated) return new Response(null, { status: 400 });
             }
             if (!this.canAdmit(identity.context))
                 return new Response(null, { status: 503, headers: { 'retry-after': '1' } });
@@ -263,8 +264,11 @@ export class ObservableQueryHub {
                 await connection.unsubscribe(queryId, revision);
                 return new Response(null, { status: 200 });
             }
+            const guarded = guardedHubOperation(this.server, raw.request);
+            const refused = guarded !== undefined && callerIdentityUnavailable(guarded.callerIdentities, connection.context);
             const outcome = await connection.subscribe(queryId, revision, raw.request);
-            return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? 401
+            // A caller-identity refusal is a 403, like the same refusal on every other HTTP path; ordinary ones stay 401.
+            return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? (refused ? 403 : 401)
                 : outcome === HubSubscriptionOutcome.Limited ? 503 : 200 });
         } catch (error) {
             if (error instanceof BadRequest) return new Response(null, { status: 400 });

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { PageRequest } from '../queries/PageRequest.js';
 import type { QueryOptions } from '../queries/QueryOptions.js';
 import type { SortRequest } from '../queries/SortRequest.js';
+import { isCallerIdentityKey } from '../queries/callerIdentity.js';
 import { BadRequest } from './BadRequest.js';
 import { UnreadableQueryBody } from './UnreadableQueryBody.js';
 import type { ValidationResult } from '../validation/ValidationResult.js';
@@ -88,13 +89,13 @@ function bind(schema: z.ZodType, values: Record<string, unknown>, get: boolean, 
     }
     return result;
 }
-/** `ignored` are lowercase caller-identity names: a request can never supply them, so they are dropped before binding. */
+/** `ignored` are canonical caller-identity keys: a request can never supply them, so they are dropped before binding. */
 export function getQuery(url: URL, schema: z.ZodType, observable = false, localized = false, stream = false,
     ignored: readonly string[] = []): { input: unknown; options: QueryOptions } {
     const args: Record<string, unknown> = Object.create(null);
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     for (const [key, value] of url.searchParams) {
-        if (stream && key.toLowerCase() === uiLanguageHint.toLowerCase() || ignored.includes(key.toLowerCase())) continue;
+        if (stream && key.toLowerCase() === uiLanguageHint.toLowerCase() || isCallerIdentityKey(ignored, key)) continue;
         const existing = Object.keys(args).find(item => item.toLowerCase() === key.toLowerCase());
         if (existing) {
             const declared = Object.keys(shape).find(name => name.toLowerCase() === key.toLowerCase());
@@ -138,7 +139,7 @@ export function structuredQuery(value: unknown, schema: z.ZodType, localized = f
     const paging = size > 0 ? { page, pageSize: size } : undefined;
     if (paging && paging.page < 0) throw new QueryValidationError([pagingFinding('Page number must be greater than or equal to 0', 'Page', localized)]);
     const supplied = envelope.arguments == null ? {} : asObject(envelope.arguments);
-    const wire = ignored.length ? Object.fromEntries(Object.entries(supplied).filter(([key]) => !ignored.includes(key.toLowerCase()))) : supplied;
+    const wire = ignored.length ? Object.fromEntries(Object.entries(supplied).filter(([key]) => !isCallerIdentityKey(ignored, key))) : supplied;
     return { input: bind(schema, wire, false, localized), options: {
         paging, sorting: sort(sortingObject?.field, sortingObject?.direction, 'sorting.direction', localized)
     } };

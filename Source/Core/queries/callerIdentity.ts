@@ -14,25 +14,27 @@ const reservedNames: readonly string[] = ['page', 'pageSize', 'sortBy', 'sortDir
     'waitForFirstResultTimeout', 'tenantId', 'rehearsal', 'expectedRehearsal', 'purpose', '_cratisUiCulture', 'ui-culture',
     'culture', 'queryName', 'arguments', 'paging', 'sorting', 'transferMode', 'subscribe', 'connectionId', 'queryId', 'revision'];
 
-function trimmed(value: unknown): string | undefined {
-    if (typeof value !== 'string') return undefined;
-    const text = value.trim();
-    return text.length ? text : undefined;
+/** The value exactly as the claim carries it; trimming only decides whether it is blank. */
+function present(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim().length ? value : undefined;
 }
+
+/** Declared and wire spellings (`caller_id`, `callerId`, `CALLER-ID`) all fold to one key. */
+const canonicalKey = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
 
 function claimValue(principal: Principal, type: string): string | undefined {
     const values = principal.claimValues;
-    if (values && Object.hasOwn(values, type)) return trimmed(values[type]?.[0]);
+    if (values && Object.hasOwn(values, type)) return present(values[type]?.[0]);
     const claims = principal.claims;
     return claims !== null && typeof claims === 'object' && !Array.isArray(claims) && Object.hasOwn(claims, type)
-        ? trimmed((claims as Record<string, unknown>)[type]) : undefined;
+        ? present((claims as Record<string, unknown>)[type]) : undefined;
 }
 
-/** Resolve one identity from the authenticated principal only: `sub`, never `principal.id`; blank counts as missing. */
+/** Resolve one identity from the authenticated principal only: `sub`, never `principal.id`; blank counts as missing and the value is injected exactly as the claim carries it. */
 export function resolveCallerIdentity(principal: Principal | undefined, part: CallerIdentityPart): string | undefined {
     if (!principal?.isAuthenticated) return undefined;
     if (part === 'id') return claimValue(principal, subject);
-    return claimValue(principal, preferredUserName) ?? trimmed(principal.name);
+    return claimValue(principal, preferredUserName) ?? present(principal.name);
 }
 
 /** True when any declared caller-identity parameter has no usable identity: the query is unauthorized. */
@@ -47,9 +49,14 @@ export function requireCallerIdentity(binding: CallerIdentityBinding, context: E
     return value;
 }
 
-/** Lowercase names a request must never be able to supply. */
+/** Canonical keys (declared and wire spelling alike) a request must never be able to supply. */
 export function callerIdentityNames(bindings: readonly CallerIdentityBinding[] | undefined): readonly string[] {
-    return bindings?.map(binding => binding.name.toLowerCase()) ?? [];
+    return bindings?.map(binding => canonicalKey(binding.name)) ?? [];
+}
+
+/** True when a request key is a caller-identity key in any spelling or casing. */
+export function isCallerIdentityKey(names: readonly string[], key: string): boolean {
+    return names.length > 0 && names.includes(canonicalKey(key));
 }
 
 /** Silently drop every request key that matches a caller-identity parameter, case-insensitively. */
@@ -57,7 +64,7 @@ export function withoutCallerIdentity(input: unknown, bindings: readonly CallerI
     const names = callerIdentityNames(bindings);
     if (!names.length || input === null || typeof input !== 'object' || Array.isArray(input)) return input;
     const kept: Record<string, unknown> = Object.create(null);
-    for (const [key, value] of Object.entries(input)) if (!names.includes(key.toLowerCase())) kept[key] = value;
+    for (const [key, value] of Object.entries(input)) if (!isCallerIdentityKey(names, key)) kept[key] = value;
     return kept;
 }
 
@@ -65,7 +72,7 @@ export function withoutCallerIdentity(input: unknown, bindings: readonly CallerI
 export function assertCallerIdentity(label: string, bindings: readonly CallerIdentityBinding[] | undefined,
     argumentNames: readonly string[], tenantParameter = 'tenantId'): void {
     const seen = new Set<string>();
-    const taken = new Set([...argumentNames, ...reservedNames, tenantParameter].map(name => name.toLowerCase()));
+    const taken = new Set([...argumentNames, ...reservedNames, tenantParameter].map(canonicalKey));
     for (const binding of bindings ?? []) {
         const where = `Invalid caller identity parameter ${label}.${String(binding.name)}`;
         const extra = Object.keys(binding).filter(key => !['kind', 'name', 'part'].includes(key));
@@ -74,19 +81,22 @@ export function assertCallerIdentity(label: string, bindings: readonly CallerIde
             throw new Error(`${where}: a valid parameter name is required`);
         if (binding.part !== 'id' && binding.part !== 'userName')
             throw new Error(`${where}: part must be 'id' or 'userName'`);
-        const folded = binding.name.toLowerCase();
+        const folded = canonicalKey(binding.name);
         if (seen.has(folded)) throw new Error(`${where}: duplicate caller identity parameter`);
         if (taken.has(folded)) throw new Error(`${where}: the name collides with an argument or a request key the host reads`);
         seen.add(folded);
     }
 }
 
-/**
- * True when the unidentified caller is refused before anything of the request is parsed. Availability is decided before
- * authorization (as in .NET), so with availability configured the refusal is deferred to the shared query pipeline,
- * which decides availability first and then refuses the identity; the query is never invoked either way.
- */
-export function refuseBeforeBinding(bindings: readonly CallerIdentityBinding[] | undefined, context: ExecutionContext,
-    availabilityConfigured: boolean): boolean {
-    return !availabilityConfigured && callerIdentityUnavailable(bindings, context);
+/** True when the unidentified caller is refused before anything of the request is parsed (identity precedes availability, as in .NET queries). */
+export function refuseBeforeBinding(bindings: readonly CallerIdentityBinding[] | undefined, context: ExecutionContext): boolean {
+    return callerIdentityUnavailable(bindings, context);
+}
+
+/** True when a caller-identity marker is hidden anywhere inside a value. */
+export function containsMarker(value: unknown, seen = new Set<unknown>()): boolean {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return false;
+    seen.add(value);
+    if ((value as { kind?: unknown }).kind === 'callerIdentity') return true;
+    return Object.values(value).some(item => containsMarker(item, seen));
 }

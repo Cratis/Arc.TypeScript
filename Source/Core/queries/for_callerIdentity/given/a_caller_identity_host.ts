@@ -9,6 +9,7 @@ import { portOf } from '../../../http/for_runArc/given/a_node_host.js';
 import { argument } from '../../modelBound/argument.js';
 import { callerIdentity } from '../../modelBound/callerIdentity.js';
 import { compileQueries } from '../../modelBound/compileQueries.js';
+import { authorize } from '../../../authorization/authorize.js';
 import { query } from '../../modelBound/query.js';
 import { queryOptions } from '../../modelBound/queryOptions.js';
 import { readModel } from '../../modelBound/readModel.js';
@@ -33,6 +34,13 @@ export class Mine {
         return invocation;
     }
 
+    @query()
+    static plain(): Invocation {
+        const invocation = { userId: '', userName: '', paged: false };
+        invocations.push(invocation);
+        return invocation;
+    }
+
     @query({ observable: true }, argument('filter', String, { optional: true }), callerIdentity('userId', 'id'), callerIdentity('userName', 'userName'))
     static live(filter: string | undefined, userId: string, userName: string): ObservableSource<Invocation> {
         const invocation = { userId, userName, filter, paged: false };
@@ -41,11 +49,51 @@ export class Mine {
     }
 }
 
+/** The same identity under a snake_case name: the wire spelling is camelCase. */
+@readModel()
+export class Snake {
+    @query(callerIdentity('caller_id', 'id'))
+    static snakeCurrent(callerId: string): Invocation {
+        const invocation = { userId: callerId, userName: '', paged: false };
+        invocations.push(invocation);
+        return invocation;
+    }
+
+    @query({ observable: true }, callerIdentity('caller_id', 'id'))
+    static snakeLive(callerId: string): ObservableSource<Invocation> {
+        const invocation = { userId: callerId, userName: '', paged: false };
+        invocations.push(invocation);
+        return CurrentValueSubject.of(invocation);
+    }
+}
+
+/** Protected twins: one reads the caller's identity, the other does not. */
+@readModel()
+export class Secured {
+    @authorize()
+    @query(callerIdentity('userId', 'id'))
+    static marked(userId: string): Invocation {
+        const invocation = { userId, userName: '', paged: false };
+        invocations.push(invocation);
+        return invocation;
+    }
+
+    @authorize()
+    @query()
+    static unmarked(): Invocation {
+        const invocation = { userId: '', userName: '', paged: false };
+        invocations.push(invocation);
+        return invocation;
+    }
+}
+
 /** The principals a caller can present, keyed by the cookie the native host maps them from. */
 export const principals: Record<string, Principal | undefined> = {
     alice: { id: 'principal-id', name: 'Alice Name', isAuthenticated: true, roles: [],
         claimValues: { sub: ['sub-alice'], preferred_username: ['alice@example.com'] } },
     nameOnly: { id: 'principal-id', name: 'Bob Name', isAuthenticated: true, roles: [], claimValues: { sub: ['sub-bob'] } },
+    spaced: { id: 'principal-id', name: ' Spaced Name ', isAuthenticated: true, roles: [],
+        claimValues: { sub: [' sub-spaced '], preferred_username: [' spaced@example.com '] } },
     padded: { id: 'principal-id', name: 'Pat', isAuthenticated: true, roles: [],
         claimValues: { sub: ['  sub-pat  '], preferred_username: ['  pat@example.com  '] } },
     blankSubject: { id: 'principal-id', name: 'Blank', isAuthenticated: true, roles: [], claimValues: { sub: ['   '] } },
@@ -64,10 +112,15 @@ export function split(definitions: ReturnType<typeof compileQueries>): Pick<ArcO
     };
 }
 
+function merged(): Pick<ArcOptions, 'queries' | 'observableQueries'> {
+    const parts = [Mine, Snake, Secured].map(type => split(compileQueries(type, 'Samples')));
+    return { queries: parts.flatMap(part => part.queries ?? []), observableQueries: parts.flatMap(part => part.observableQueries ?? []) };
+}
+
 export function callerServer(extra: ArcOptions = {}): ArcServer {
     invocations.length = 0;
     return new ArcServer({ nativePrincipal: true, query: { keepAliveIntervalMs: 0, singleRequestSubscribe: true },
-        ...split(compileQueries(Mine, 'Samples')), ...extra } as ArcOptions);
+        ...merged(), ...extra } as ArcOptions);
 }
 
 export function contextFor(who: keyof typeof principals): ExecutionContext {

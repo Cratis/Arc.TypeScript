@@ -25,6 +25,17 @@ import { releaseSnapshotStream, SnapshotStreamError } from './snapshotStreamSour
 const argumentsOnly = (parameters: readonly Parameter[]): Extract<Parameter, { kind: 'argument' }>[] =>
     parameters.filter((parameter): parameter is Extract<Parameter, { kind: 'argument' }> => parameter.kind === 'argument');
 
+/** Emitted (legacy decorator) metadata, when present, must show a string in every caller-identity slot. */
+function assertStringSlots(type: ClassType, name: string, parameters: readonly Parameter[]): void {
+    const reflection = Reflect as typeof Reflect & { getMetadata?: (key: string, target: object, member: string) => unknown };
+    const emitted = reflection.getMetadata?.('design:paramtypes', type, name);
+    if (!Array.isArray(emitted)) return;
+    parameters.forEach((parameter, index) => {
+        if (parameter.kind === 'callerIdentity' && emitted[index] !== String)
+            throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: the parameter must be a string`);
+    });
+}
+
 function parametersFor(type: ClassType, name: string, declaration: QueryMetadata,
     method: (...parameters: unknown[]) => unknown): readonly Parameter[] {
     let parameters: readonly Parameter[] = declaration.parameters ?? [];
@@ -37,6 +48,7 @@ function parametersFor(type: ClassType, name: string, declaration: QueryMetadata
     for (const parameter of parameters) if (parameter.kind === 'callerIdentity' &&
         Object.keys(parameter).some(key => !['kind', 'name', 'part'].includes(key)))
         throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${String(parameter.name)}: unsupported option`);
+    assertStringSlots(type, name, parameters);
     if (method.length !== parameters.length && !(declaration.generated && method.length < parameters.length))
         throw new Error(`Unbound parameters on ${type.name}.${name}`);
     if (declaration.argumentsModel) {

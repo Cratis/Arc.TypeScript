@@ -3,7 +3,7 @@
 import type { ArcServer } from '../../ArcServer.js';
 import { BadRequest } from '../../http/BadRequest.js';
 import { hasLocalization } from '../../localization/uiLanguage.js';
-import { callerIdentityNames, callerIdentityUnavailable, refuseBeforeBinding } from '../callerIdentity.js';
+import { callerIdentityNames, refuseBeforeBinding } from '../callerIdentity.js';
 import { getQuery, QueryValidationError } from '../../http/queryBinding.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
@@ -35,7 +35,7 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
             await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) });
             return;
         }
-        if (refuseBeforeBinding(operation.callerIdentities, context, !!server.options.availability)) {
+        if (refuseBeforeBinding(operation.callerIdentities, context)) {
             await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) });
             return;
         }
@@ -45,11 +45,8 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
             callerIdentityNames(operation.callerIdentities))); }
         catch (error) {
             if (!(error instanceof BadRequest)) throw error;
-            if (callerIdentityUnavailable(operation.callerIdentities, context)) { input = {}; options = {}; }
-            else {
-                await transport.send({ type: 'Data', data: queryResult(context, { validationResults: hasLocalization(context) && error instanceof QueryValidationError ? error.results : malformed(context, 'Arc.ArgumentType') }) });
-                return;
-            }
+            await transport.send({ type: 'Data', data: queryResult(context, { validationResults: hasLocalization(context) && error instanceof QueryValidationError ? error.results : malformed(context, 'Arc.ArgumentType') }) });
+            return;
         }
         const name = operation.fullyQualifiedName;
         const session = await server.openObservableQuery(name, input, context, options);

@@ -11,6 +11,7 @@ import { bindRequestTransport } from './requestTransport.js';
 import type { Operation } from './Operation.js';
 import type { CommandResult } from '../commands/CommandResult.js';
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
+import { callerIdentityUnavailable } from '../queries/callerIdentity.js';
 import type { QueryOptions } from '../queries/QueryOptions.js';
 import type { QueryResult } from '../queries/QueryResult.js';
 import type { ObservableQuerySession } from '../queries/observable/ObservableQuerySession.js';
@@ -115,6 +116,11 @@ async function executeRequest({ server, bindings, request, native, path, operati
                 ? schemes.map(name => server.options.authenticationSchemes![name]!) : server.options.authentication ?? [],
                 schemes.length ? schemes : undefined), request,
             { ...server.options, report: reason => void logFailure(new Error(reason)) });
+        // A query that reads the caller's identity refuses an unidentified caller first (as .NET does for queries): before the
+        // generic anonymous challenge, tenant resolution and availability, so the answer is always 403 and nothing runs.
+        if (!authentication.failed && operation?.kind === 'query' &&
+            callerIdentityUnavailable(operation.callerIdentities, { principal: authentication.principal } as ExecutionContext))
+            return response.send(queryResult(context, { isAuthorized: false }), 403);
         if (authentication.failed || ((server.options.nativePrincipal || server.options.authentication?.length || schemes.length) &&
             !operation?.authorization?.anonymous &&
             declarations.some(item => item.authenticated || item.roles?.length || item.policy || item.schemes?.length) &&

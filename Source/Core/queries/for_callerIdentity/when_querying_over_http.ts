@@ -8,7 +8,7 @@ should();
 const identified: { who: string; userId: string; userName: string }[] = [
     { who: 'alice', userId: 'sub-alice', userName: 'alice@example.com' },
     { who: 'nameOnly', userId: 'sub-bob', userName: 'Bob Name' },
-    { who: 'padded', userId: 'sub-pat', userName: 'pat@example.com' }
+    { who: 'padded', userId: '  sub-pat  ', userName: '  pat@example.com  ' }
 ];
 
 for (const { who, userId, userName } of identified) {

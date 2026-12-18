@@ -43,8 +43,8 @@ for (const who of refusedCallers) {
         describe(`when ${who} subscribes with a hub POST and ${name}`, () => {
             let outcome: Awaited<ReturnType<typeof post>>;
             beforeEach(async () => { outcome = await post(who, request); });
-            // The hub POST maps every unauthorized outcome to 401, exactly as it does for an ordinary authorization refusal.
-            it('should refuse the subscription as unauthorized, never as a bad request', () => { outcome.status.should.equal(401); });
+            // A caller-identity refusal is 403 like every other HTTP path; an ordinary authorization refusal keeps its 401.
+            it('should refuse the subscription as forbidden, never as a bad request', () => { outcome.status.should.equal(403); });
             it('should send the unauthorized frame', () => { outcome.frame!.type.should.equal(HubFrameType.Unauthorized); });
             it('should not invoke the query', () => { invocations.length.should.equal(0); });
         });

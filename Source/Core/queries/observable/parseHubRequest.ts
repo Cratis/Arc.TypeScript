@@ -4,7 +4,7 @@ import { BadRequest } from '../../http/BadRequest.js';
 import { getQuery } from '../../http/queryBinding.js';
 import type { Operation } from '../../http/Operation.js';
 import type { QueryOptions } from '../QueryOptions.js';
-import { callerIdentityNames } from '../callerIdentity.js';
+import { callerIdentityNames, isCallerIdentityKey } from '../callerIdentity.js';
 import type { HubRequest } from './HubRequest.js';
 
 /** Parse bounded untrusted hub payloads through the same GET query binder. */
@@ -20,9 +20,10 @@ export function parseHubRequest(value: unknown, ignored: readonly string[] = [])
         throw new BadRequest();
     const args = raw.arguments as Record<string, unknown> | undefined;
     // A caller-identity name is never read from the request, so a spoofed value is not validated either.
-    if (args && (Object.keys(args).length > 128 || Object.entries(args).some(([key, argument]) =>
-        !ignored.includes(key.toLowerCase()) && (key.length > 128 || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key) ||
-        argument !== null && (typeof argument !== 'string' || argument.length > 4096))))) throw new BadRequest();
+    // The limit counts only keys the request may supply, so spoofed identity keys cannot push a caller over it.
+    const supplied = args ? Object.entries(args).filter(([key]) => !isCallerIdentityKey(ignored, key)) : [];
+    if (supplied.length > 128 || supplied.some(([key, argument]) => key.length > 128 || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key) ||
+        argument !== null && (typeof argument !== 'string' || argument.length > 4096))) throw new BadRequest();
     for (const key of ['page', 'pageSize']) {
         const number = raw[key];
         if (number !== undefined && (!Number.isSafeInteger(number) || (number as number) < 0 ||
@@ -40,7 +41,7 @@ export function bindHubRequest(request: HubRequest, operation: Operation): { inp
     const url = new URL(operation.route, 'http://arc.invalid');
     const ignored = callerIdentityNames(operation.callerIdentities);
     for (const [key, value] of Object.entries(request.arguments ?? {})) {
-        if (ignored.includes(key.toLowerCase())) continue;
+        if (isCallerIdentityKey(ignored, key)) continue;
         if (['page', 'pagesize', 'sortby', 'sortdirection', 'waitforfirstresult', 'waitforfirstresulttimeout'].includes(key.toLowerCase()))
             throw new BadRequest();
         if (value !== null) url.searchParams.set(key, value);
