@@ -8,6 +8,8 @@ export interface QueryResult<T = unknown> {
     data?: T;
     changeSet?: ChangeSet<unknown>;
     isReady: boolean;
+    /** How to wait for a first result; present only on a pending plain-HTTP observable snapshot. */
+    notReadyHint?: string;
     isAuthorized: boolean;
     /** Why the query was refused, such as `NotAvailable` or `Suspended`; present only when it says. */
     authorizationFailureReason?: string;

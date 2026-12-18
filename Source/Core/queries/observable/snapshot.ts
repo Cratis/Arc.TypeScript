@@ -7,6 +7,11 @@ import { queryResult } from '../createQueryResult.js';
 import { status } from '../../http/status.js';
 import type { ObservableQuerySession } from './ObservableQuerySession.js';
 
+const defaultWaitTimeoutSeconds = 30;
+const notReadyHint = 'No result is available for this request yet. Repeat the request with the query-string parameter ' +
+    "'waitForFirstResult=true' to wait for the first available result " +
+    `('waitForFirstResultTimeout=<seconds>' overrides the ${defaultWaitTimeoutSeconds}-second default).`;
+
 /** Only query routes consume these reserved parameters. Maximum wait bounds retained subscriptions. */
 export function snapshotOptions(url: URL): { wait: boolean; timeoutMs: number } {
     const values = new Map<string, string>();
@@ -19,7 +24,7 @@ export function snapshotOptions(url: URL): { wait: boolean; timeoutMs: number } 
     const wait = values.get('waitforfirstresult')?.toLowerCase();
     if (wait !== undefined && wait !== 'true' && wait !== 'false') throw new BadRequest();
     const seconds = values.get('waitforfirstresulttimeout');
-    const timeout = seconds === undefined ? 30 : Number(seconds);
+    const timeout = seconds === undefined ? defaultWaitTimeoutSeconds : Number(seconds);
     if (seconds !== undefined && (!/^(?:\d+)(?:\.\d+)?$/.test(seconds) || !Number.isFinite(timeout) || timeout <= 0 || timeout > 120))
         throw new BadRequest();
     return { wait: wait === 'true', timeoutMs: timeout * 1000 };
@@ -32,7 +37,11 @@ export async function snapshot(session: ObservableQuerySession, context: Executi
     if (session.rejection) return { result: session.rejection, code: status(session.rejection), protocol: false };
     const current = await session.current();
     if (current) return { result: current, code: status(current), protocol: false };
-    if (!wait) return { result: queryResult(context, { isReady: false }), code: 202, protocol: true };
+    if (!wait) {
+        const result = queryResult(context, { isReady: false });
+        result.notReadyHint = notReadyHint;
+        return { result, code: 202, protocol: true };
+    }
     reserve();
     const iterator = session.results();
     let timer: ReturnType<typeof setTimeout> | undefined;

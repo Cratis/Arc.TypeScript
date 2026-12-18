@@ -46,6 +46,8 @@ A live lookup, such as "the task with this ID", may have nothing to show yet. Tw
 
 In both cases the subscription stays open. When the document appears and the source emits it, the subscriber receives it like any other update, and when it disappears again the source can emit `undefined`. Emit `undefined` for "we looked and nothing is there", and leave a source silent only when you genuinely do not know yet; a client can tell the two apart by `isReady`.
 
+A plain HTTP `GET` or `QUERY` snapshot that returns 202 includes `notReadyHint`. It tells you to repeat the request with `waitForFirstResult=true` in the URL. The wait defaults to 30 seconds; add `waitForFirstResultTimeout=<seconds>` to override it. Ready results, errors (including 408 timeouts), and SSE or WebSocket messages do not include the hint.
+
 An error is neither. A source that errors ends the subscription with a failed result, and a source that completes before its first value returns an error to a waiting GET. Do not turn a storage failure into an `undefined` emission.
 
 ## Subscription lifetime

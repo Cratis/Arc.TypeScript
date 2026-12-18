@@ -5,7 +5,7 @@ import type { Operation } from '../http/Operation.js';
 import type { ArcOptions } from '../ArcOptions.js';
 import { authorizationRequirements } from '../authorization/authorizationRequirements.js';
 import { isObservableOperation } from '../queries/observable/ObservableOperation.js';
-import { resultSchema } from './resultSchema.js';
+import { notReadySnapshotSchema, resultSchema } from './resultSchema.js';
 import { isJwtBearer } from '../authentication/jwtBearer.js';
 
 const pagingDescriptions: Record<string, string> = {
@@ -68,7 +68,7 @@ export function renderOpenApi(commands: readonly Operation[], queries: readonly 
             ...securityRequirements,
             ...(operation.kind === 'command' ? { requestBody } : { parameters }),
             responses: { '200': response,
-                ...(observable ? { '202': { description: 'No current value', content: { 'application/json': { schema: resultSchema(operation, false) } } },
+                ...(observable ? { '202': { description: 'No current value', content: { 'application/json': { schema: notReadySnapshotSchema(operation) } } },
                     '408': { description: 'First-result wait timed out', content: { 'application/json': { schema: resultSchema(operation, false) } } },
                     '503': { description: 'Subscription limit reached', content: { 'application/json': { schema: resultSchema(operation, false) } } } } : {}),
                 '400': { description: 'Invalid request', content: { 'application/json': { schema: resultSchema(operation, false) } } },
