@@ -28,7 +28,7 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
     try {
         const operation = server.routes.get(new URL(request.url).pathname);
         if (!operation || !isObservableOperation(operation)) throw new BadRequest();
-        const identity = resolved ?? await resolveConnectionContext(server, request, native, true);
+        const identity = resolved ?? await resolveConnectionContext(server, request, native, true, operation.callerIdentities);
         context = Object.freeze({ ...identity.context,
             signal: AbortSignal.any([identity.context.signal, transport.signal]) });
         if (identity.authenticationFailed) {

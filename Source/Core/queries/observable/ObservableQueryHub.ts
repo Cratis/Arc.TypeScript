@@ -165,14 +165,14 @@ export class ObservableQueryHub {
             if (!initial && !await originAllowed(request.headers.get('origin'), request, native, this.server.options))
                 return new Response(null, { status: 403 });
             if (initial && this.stopping) return this.closedSse();
-            const identity = await resolveConnectionContext(this.server, request, native);
+            const guarded = initial ? guardedHubOperation(this.server, initial.request) : undefined;
+            const identity = await resolveConnectionContext(this.server, request, native, false, guarded?.callerIdentities);
             if (initial && this.stopping) return this.closedSse();
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
             if (initial) {
-                // An unidentified caller is refused with 403 before the stream opens, whatever the payload; a malformed payload
-                // from an identified caller (or for another query) is still a 400.
-                const guarded = guardedHubOperation(this.server, initial.request);
-                if (guarded && callerIdentityUnavailable(guarded.callerIdentities, identity.context)) return new Response(null, { status: 403 });
+                // An unidentified caller is refused with 403 before the stream opens, whatever the payload (and before the tenant is
+                // resolved); a malformed payload from an identified caller (or for another query) is still a 400.
+                if (identity.forbidden) return new Response(null, { status: 403 });
                 if (initial.unvalidated) return new Response(null, { status: 400 });
             }
             if (!this.canAdmit(identity.context))

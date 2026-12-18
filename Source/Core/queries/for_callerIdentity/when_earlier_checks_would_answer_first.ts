@@ -5,7 +5,7 @@ import { availableFor } from '../../availability/AvailabilityExpression.js';
 import { InMemoryAvailability } from '../../availability/sources.js';
 import { TenantResolverType } from '../../tenancy/TenantResolverType.js';
 import { exchange } from '../../http/for_runArc/given/a_node_host.js';
-import { as, callerHost, invocations } from './given/a_caller_identity_host.js';
+import { as, callerHost, callerServer, contextFor, invocations } from './given/a_caller_identity_host.js';
 
 should();
 
@@ -56,3 +56,14 @@ for (const { name, extra, route, anonymous } of controls) {
         it(`should keep the ordinary answer ${anonymous}`, () => { outcome.status.should.equal(anonymous); });
     });
 }
+
+describe('when an anonymous caller performs a caller identity query directly behind a failing availability gate', () => {
+    let marked: { isAuthorized: boolean; calls: number };
+    beforeEach(async () => {
+        const arc = callerServer(gateDown);
+        const run = async (name: string) => await arc.performQuery(`Samples.Mine.${name}`, {}, contextFor('anonymous'));
+        marked = { isAuthorized: (await run('current')).isAuthorized, calls: invocations.length };
+    });
+    it('should be unauthorized', () => { marked.isAuthorized.should.equal(false); });
+    it('should not invoke the query', () => { marked.calls.should.equal(0); });
+});

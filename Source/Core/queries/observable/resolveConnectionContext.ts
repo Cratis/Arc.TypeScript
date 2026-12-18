@@ -12,10 +12,13 @@ import { transformClaims } from '../../authentication/transformClaims.js';
 import { correlation } from '../../execution/correlation.js';
 import { resolveTenant } from '../../tenancy/resolveTenant.js';
 import { admitRehearsal } from '../../rehearsals/admitRehearsal.js';
+import { callerIdentityUnavailable } from '../callerIdentity.js';
+import type { CallerIdentityBinding } from '../CallerIdentityBinding.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 
 /** Match HTTP authentication, tenancy and correlation for an upgraded or hub connection. */
-export async function resolveConnectionContext(server: ArcServer, request: Request, native?: NativeRequestContext, webSocket = false):
+export async function resolveConnectionContext(server: ArcServer, request: Request, native?: NativeRequestContext, webSocket = false,
+    callerIdentities?: readonly CallerIdentityBinding[]):
     Promise<ResolvedConnectionContext> {
     let initial: ExecutionContext = {
         correlationId: correlation(request.headers.get(server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')),
@@ -30,6 +33,10 @@ export async function resolveConnectionContext(server: ArcServer, request: Reque
         : await authenticate(request, server.options.authentication ?? []), request,
         { ...server.options, report: reason => server.options.logger?.(new Error(reason), initial.correlationId) });
     if (authentication.failed) return { context: initial, authenticationFailed: true };
+    // A query that reads the caller's identity refuses an unidentified caller before tenancy or rehearsals can answer first.
+    const withPrincipal = { ...initial, principal: authentication.principal };
+    if (callerIdentityUnavailable(callerIdentities, withPrincipal))
+        return { context: withPrincipal, authenticationFailed: false, forbidden: true };
     const tenant = await resolveTenant(server.options, request, authentication.principal, native);
     const identified = { ...initial, principal: authentication.principal, tenantId: tenant };
     // Throws RehearsalNotAllowed: a connection asking for a rehearsal it may not use is refused like an HTTP request.

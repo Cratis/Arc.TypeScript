@@ -25,3 +25,12 @@ describe('when analyzing a caller identity parameter that is not a string', () =
     });
     it('should fail generation, naming the parameter', () => { (failure?.message ?? '').should.contain('userId').and.contain('string'); });
 });
+
+describe('when analyzing a caller identity declared in another position than its parameter', () => {
+    const reversed = resolve(import.meta.dirname, 'given/identity_reversed_project');
+    let failure: Error | undefined;
+    beforeEach(() => {
+        try { analyzeSource(resolve(reversed, 'tsconfig.json'), resolve(reversed, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
+    });
+    it('should fail generation, naming the identity and its position', () => { (failure?.message ?? '').should.contain('owner').and.contain('position 2'); });
+});

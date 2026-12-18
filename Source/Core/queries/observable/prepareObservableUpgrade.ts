@@ -29,8 +29,11 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
     try {
         if (!await originAllowed(request.headers.get('origin'), request, native, server.options))
             return { status: 403 };
-        const resolved = await resolveConnectionContext(server, request, native, true);
+        const marked = operation && isObservableOperation(operation) ? operation.callerIdentities : undefined;
+        const resolved = await resolveConnectionContext(server, request, native, true, marked);
         if (resolved.authenticationFailed) return { status: 401 };
+        // Refused before tenancy and rehearsal: an unidentified caller is 403, never the tenant's 400.
+        if (resolved.forbidden) return { status: 403 };
         if (path === '/.cratis/queries/ws' && !server.canAdmitObservableHubConnection(resolved.context))
             return { status: 503 };
         if (operation && isObservableOperation(operation)) {

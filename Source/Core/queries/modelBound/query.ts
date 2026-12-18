@@ -8,15 +8,13 @@ import type { Parameter } from './Parameter.js';
 import type { ParameterValues } from './ParameterValues.js';
 import type { QueryHttpMethod } from './QueryHttpMethod.js';
 
-const optionKeys = ['observable', 'argumentsModel', 'httpMethod', 'treatWarningsAsErrors'];
 const parameterKinds = ['argument', 'service', 'options', 'callerIdentity'];
 
 /** A caller-identity marker is only valid as a top-level parameter; anywhere else it would be silently ignored, which fails open. */
 function assertSupportedPlacement(options: object, parameters: readonly Parameter[]): void {
-    const unknown = Object.keys(options).filter(key => !optionKeys.includes(key));
-    if (unknown.some(key => containsMarker((options as Record<string, unknown>)[key])) || containsMarker(options))
+    // Options without a marker are accepted as they always were, unknown keys included; a marker anywhere inside, own or inherited, is refused.
+    if (containsMarker(options))
         throw new Error('A callerIdentity marker is only supported as a top-level @query parameter, not inside options');
-    if (unknown.length) throw new Error(`Unsupported @query option ${unknown.join(', ')}`);
     for (const parameter of parameters) {
         const kind = (parameter as { kind?: unknown } | null)?.kind;
         if (typeof kind !== 'string' || !parameterKinds.includes(kind)) {

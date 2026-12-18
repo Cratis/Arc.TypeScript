@@ -20,7 +20,7 @@ function present(value: unknown): string | undefined {
 }
 
 /** Declared and wire spellings (`caller_id`, `callerId`, `CALLER-ID`) all fold to one key. */
-const canonicalKey = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
+export const canonicalKey = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
 
 function claimValue(principal: Principal, type: string): string | undefined {
     const values = principal.claimValues;
@@ -93,10 +93,25 @@ export function refuseBeforeBinding(bindings: readonly CallerIdentityBinding[] |
     return callerIdentityUnavailable(bindings, context);
 }
 
-/** True when a caller-identity marker is hidden anywhere inside a value. */
+/** Every property name a value exposes, own or inherited (getters included), short of the built-in root prototypes. */
+function exposedKeys(value: object): Set<string | symbol> {
+    const keys = new Set<string | symbol>();
+    for (let level: object | null = value; level && level !== Object.prototype && level !== Function.prototype && level !== Array.prototype;
+        level = Object.getPrototypeOf(level) as object | null) {
+        for (const key of Reflect.ownKeys(level)) keys.add(key);
+    }
+    return keys;
+}
+
+/** True when a caller-identity marker is hidden anywhere inside a value, including behind inherited properties or getters. */
 export function containsMarker(value: unknown, seen = new Set<unknown>()): boolean {
     if (value === null || typeof value !== 'object' || seen.has(value)) return false;
     seen.add(value);
     if ((value as { kind?: unknown }).kind === 'callerIdentity') return true;
-    return Object.values(value).some(item => containsMarker(item, seen));
+    return [...exposedKeys(value)].some(key => {
+        if (key === 'constructor' || key === '__proto__') return false;
+        let item: unknown;
+        try { item = Reflect.get(value, key); } catch { return false; }
+        return containsMarker(item, seen);
+    });
 }

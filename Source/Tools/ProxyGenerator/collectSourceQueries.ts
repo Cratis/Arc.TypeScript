@@ -17,19 +17,39 @@ function isOptionalBound(parameter: ts.ParameterDeclaration, option: ts.Expressi
             property.initializer.kind === ts.SyntaxKind.TrueKeyword);
 }
 
+/**
+ * Arc injects a caller identity by position, so each descriptor must sit in the slot of the parameter it names: a reordered
+ * declaration would hand the claim to another parameter and the client's value to the identity parameter.
+ */
+function callerIdentityPositions(member: ts.MethodDeclaration, explicit: readonly ts.Expression[], checker: ts.TypeChecker,
+    path: string): readonly boolean[] {
+    const descriptors = explicit[0] && !ts.isCallExpression(explicit[0]) ? explicit.slice(1) : explicit;
+    return descriptors.map((item, index) => {
+        if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core')) return false;
+        const named = item.arguments[0];
+        if (!named || !ts.isStringLiteral(named)) return false;
+        const actual = member.parameters[index]?.name.getText();
+        if (actual !== named.text) {
+            const line = member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
+            throw new Error(`${path}:${line}: caller identity ${named.text} is declared at position ${index + 1}, ` +
+                `where the method has ${actual === undefined ? 'no parameter' : `parameter ${actual}`}; declarations are positional`);
+        }
+        return true;
+    });
+}
+
 function boundParameters(member: ts.MethodDeclaration, explicit: readonly ts.Expression[], checker: ts.TypeChecker,
     resolver: SourceTypeResolver, path: string, hasMetadata: boolean, experimentalDecorators: boolean): SourceField[] {
     const parameters: SourceField[] = [];
-    for (const parameter of member.parameters) {
+    const callerDescriptors = callerIdentityPositions(member, explicit, checker, path);
+    for (const [index, parameter] of member.parameters.entries()) {
         const parameterName = parameter.name.getText();
         if (!identifier.test(parameterName)) throw new Error(`${path}: unsupported generated identifier ${parameterName}`);
         const binding = explicit.find(item => ts.isCallExpression(item) &&
             isPackageSymbol(checker, item.expression, 'argument', '@cratis/arc.core') && item.arguments[0] &&
             ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName);
         // A caller-identity parameter is filled by Arc from the principal: it is never a wire argument or part of the proxy.
-        if (!binding && explicit.some(item => ts.isCallExpression(item) &&
-            isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core') && item.arguments[0] &&
-            ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName)) {
+        if (callerDescriptors[index]) {
             // The slot receives a string claim: any other declared type would fail open at runtime or lie in the contract.
             if (!(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.String)) {
                 const line = member.getSourceFile().getLineAndCharacterOfPosition(parameter.getStart()).line + 1;

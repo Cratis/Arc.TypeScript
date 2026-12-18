@@ -18,8 +18,9 @@ import { decode, fieldsFor, schemaFor } from '../../reflection/wireSchema.js';
 import type { ModelGraphValidator } from '../../validation/ModelGraphValidator.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import { throwIfCanceled } from '../../execution/throwIfCanceled.js';
-import { assertCallerIdentity, requireCallerIdentity } from '../callerIdentity.js';
+import { assertCallerIdentity, canonicalKey, requireCallerIdentity } from '../callerIdentity.js';
 import type { CallerIdentityBinding } from '../CallerIdentityBinding.js';
+import { readParameterNames } from './readParameterNames.js';
 import { releaseSnapshotStream, SnapshotStreamError } from './snapshotStreamSource.js';
 
 const argumentsOnly = (parameters: readonly Parameter[]): Extract<Parameter, { kind: 'argument' }>[] =>
@@ -36,6 +37,22 @@ function assertStringSlots(type: ClassType, name: string, parameters: readonly P
     });
 }
 
+/**
+ * The value is injected by position, so the function's own parameter at a caller-identity slot must carry the declared name (spelled alike on the wire: `caller_id` and `callerId` are one name);
+ * a reordered declaration would otherwise hand the claim to one parameter and the client's value to another. Names that cannot
+ * be read from the source (destructuring, rest, native or bound functions) are not compared: position is authoritative.
+ */
+function assertCallerIdentityPositions(type: ClassType, name: string, parameters: readonly Parameter[],
+    method: (...parameters: unknown[]) => unknown): void {
+    if (!parameters.some(parameter => parameter.kind === 'callerIdentity')) return;
+    const names = readParameterNames(method);
+    if (!names) return;
+    parameters.forEach((parameter, index) => {
+        if (parameter.kind === 'callerIdentity' && index < names.length && canonicalKey(names[index]!) !== canonicalKey(parameter.name))
+            throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: it is declared at position ${index + 1}, where the method has parameter '${names[index]}'`);
+    });
+}
+
 function parametersFor(type: ClassType, name: string, declaration: QueryMetadata,
     method: (...parameters: unknown[]) => unknown): readonly Parameter[] {
     let parameters: readonly Parameter[] = declaration.parameters ?? [];
@@ -49,6 +66,7 @@ function parametersFor(type: ClassType, name: string, declaration: QueryMetadata
         Object.keys(parameter).some(key => !['kind', 'name', 'part'].includes(key)))
         throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${String(parameter.name)}: unsupported option`);
     assertStringSlots(type, name, parameters);
+    if (!declaration.generated) assertCallerIdentityPositions(type, name, parameters, method);
     if (method.length !== parameters.length && !(declaration.generated && method.length < parameters.length))
         throw new Error(`Unbound parameters on ${type.name}.${name}`);
     if (declaration.argumentsModel) {

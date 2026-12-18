@@ -18,7 +18,7 @@ import { authorizationRequirements, validateAuthorization } from '../authorizati
 import { InvalidAuthorizationConfiguration } from '../authorization/InvalidAuthorizationConfiguration.js';
 import type { AvailabilityService } from '../availability/AvailabilityService.js';
 import type { AvailableParts } from '../availability/AvailabilitySource.js';
-import { withoutCallerIdentity, assertCallerIdentity } from '../queries/callerIdentity.js';
+import { withoutCallerIdentity, assertCallerIdentity, callerIdentityUnavailable } from '../queries/callerIdentity.js';
 import { AvailabilityFailure } from '../availability/engine.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
@@ -59,6 +59,9 @@ function gated(operation: Operation, service: () => AvailabilityService | undefi
         const availability = service();
         const part = availability?.partOf(operation);
         if (!availability || !part) return undefined;
+        // A query that reads the caller's identity refuses an unidentified caller before the availability gate answers.
+        if (operation.kind !== 'command' && callerIdentityUnavailable(operation.callerIdentities, context))
+            return queryResult(context, { isAuthorized: false });
         try {
             const decision = await availability.decide(context, part, withoutCallerIdentity(input, operation.callerIdentities));
             if (decision.isAvailable) return undefined;

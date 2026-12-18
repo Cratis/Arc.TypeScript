@@ -47,6 +47,13 @@ export class Mine {
         invocations.push(invocation);
         return CurrentValueSubject.of(invocation);
     }
+
+    @query({ observable: true })
+    static plainLive(): ObservableSource<Invocation> {
+        const invocation = { userId: '', userName: '', paged: false };
+        invocations.push(invocation);
+        return CurrentValueSubject.of(invocation);
+    }
 }
 
 /** The same identity under a snake_case name: the wire spelling is camelCase. */
