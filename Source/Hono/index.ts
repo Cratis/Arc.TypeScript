@@ -39,7 +39,7 @@ export function cratisArc<E extends Env>(application: ArcServer | ArcApplication
         const target = new URL(`${path}${source.search}`, 'http://arc.invalid');
         const transport = incoming instanceof IncomingMessage
             ? { rawHeaders: incoming.rawHeaders, secure: incoming.socket instanceof TLSSocket && incoming.socket.encrypted === true }
-            : { secure: source.protocol === 'https:' };
+            : { secure: source.protocol === 'https:', authority: source.host };
         const result = await server.handle(new Request(target, context.req.raw), async () => {
             const verified = await native?.(context);
             const peer = incoming && typeof incoming === 'object' && 'socket' in incoming &&

@@ -7,18 +7,16 @@ import { ServiceRegistry } from './dependencyInjection/ServiceRegistry.js';
 import { objectSchema } from './reflection/wireSchema.js';
 import { ObservableLimits } from './queries/observable/ObservableLimits.js';
 import type { ObservableQueryOptions } from './queries/ObservableQueryOptions.js';
-import { normalizeInitialSseOrigin } from './queries/observable/initialSseOriginAllowed.js';
 import { validateTenancy } from './tenancy/validateTenancy.js';
 import { signedForwardedIdentity } from './authentication/forwardedIdentity/signedForwardedIdentity.js';
 import { onBehalfOfVerifier } from './authentication/onBehalfOf/verifyOnBehalfForward.js';
 import { ForwardedIdentityHop } from './authentication/forwardedIdentity/hop/ForwardedIdentityHop.js';
 
-function validateOrigins({ allowedOrigins: origins, singleRequestSubscribe }: ObservableQueryOptions): void {
+function validateOrigins(origins: ObservableQueryOptions['allowedOrigins']): void {
     if (origins !== undefined && !Array.isArray(origins) && typeof origins !== 'function')
         throw new Error('Invalid allowed Origins');
     if (Array.isArray(origins) && origins.some(origin => {
         if (typeof origin !== 'string') return true;
-        if (singleRequestSubscribe === true && (origin.trim() === '*' || normalizeInitialSseOrigin(origin.trim()))) return false;
         try {
             const parsed = new URL(origin);
             return parsed.origin !== origin || !['http:', 'https:'].includes(parsed.protocol);
@@ -69,7 +67,7 @@ export function validateOptions(options: ArcOptions): {
         throw new Error('Discovery providers require development mode');
     const identitySchema = detailsSchema ? z.toJSONSchema(detailsSchema) : undefined;
     const observableLimits = new ObservableLimits(options);
-    if (options.query) validateOrigins(options.query);
+    validateOrigins(options.query?.allowedOrigins);
     return { options: normalized, identitySchema, observableLimits, forwardingHop };
 }
 

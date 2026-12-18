@@ -69,7 +69,7 @@ export class ObservableSessions {
     }
 
     async openSession(name: string, input: unknown, context: ExecutionContext, options: QueryOptions | undefined,
-        admission: 'subscription' | 'snapshot'): Promise<ObservableQuerySession> {
+        admission: 'subscription' | 'snapshot', throwOnOpeningFailure = false): Promise<ObservableQuerySession> {
         if (this.#disposed) throw new Error('Arc server is disposed');
         if (context.signal.aborted) throw new Error('Observable subscription was canceled');
         const operation = this.queries().get(name);
@@ -131,7 +131,7 @@ export class ObservableSessions {
                     this.#observableOwners.delete(held.session);
                     this.#retiringSessions.delete(held.session);
                 }
-            });
+            }, throwOnOpeningFailure);
             held.session = session;
             this.#openingSessions.delete(session);
             if (this.#disposed || this.services.disposed) {

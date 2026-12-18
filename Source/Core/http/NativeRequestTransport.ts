@@ -3,4 +3,4 @@
 import type { NativeRequestContext } from './NativeRequestContext.js';
 
 /** Wire metadata available before resolving a host-authenticated principal. */
-export type NativeRequestTransport = Pick<NativeRequestContext, 'secure' | 'rawHeaders'>;
+export type NativeRequestTransport = Pick<NativeRequestContext, 'secure' | 'authority' | 'rawHeaders'>;

@@ -87,6 +87,7 @@ The paths below are relative to `Cratis:Arc` in configuration and camelCase in T
 | `GeneratedApis:EnableQueryHttpMethod` / `generatedApis.enableQueryHttpMethod` | `true` | Accept HTTP `QUERY` with JSON arguments as well as GET; false answers 405 with `Allow: GET`. |
 | `GeneratedApis:OpenApiVersion` / `generatedApis.openApiVersion` | `0.1.0` | TypeScript-only OpenAPI `info.version`; .NET does not have this ArcOptions key. |
 | `Query:KeepAliveInterval` / `query.keepAliveIntervalMs` | `00:00:30` / `30000` ms | Idle hub Ping interval. Files and environment use .NET's `hh:mm:ss` format, converted to milliseconds. In code zero disables keep-alive. |
+| `Query:SingleRequestSubscribe` / `query.singleRequestSubscribe` | `false` | Accept an initial subscription in the [SSE stream GET](../queries/observable-query-demultiplexer.md#subscribe-when-opening-the-stream). |
 | `Hosting:ApplicationUrl` / `hosting.applicationUrl` | `http://127.0.0.1:3000/` | Standalone Node HTTP listener URL; an explicit `app.start({ host, port })` or `app.run({ host, port })` overrides its host or port. HTTP adapters and Fetch-only dispatch do not open this listener. |
 | `Hosting:MaxBodyBytes` / `hosting.maxBodyBytes` | `1048576` | Maximum JSON command or `QUERY` body in bytes; TypeScript-only hosting limit. |
 
@@ -96,7 +97,7 @@ With no `tenancy` group at all, Arc retains its original behavior: it reads the 
 
 ## Observable query limits
 
-All of these TypeScript transport settings belong under `query`; positive numeric values in `Cratis:Arc:Query` accept decimal-integer strings from the environment. The `Query:KeepAliveInterval` key is the shared .NET setting; the remaining limits, guards, Origin policy, and query health are TypeScript extensions.
+All of these TypeScript transport settings belong under `query`; positive numeric values in `Cratis:Arc:Query` accept decimal-integer strings from the environment. The `Query:KeepAliveInterval` and `Query:SingleRequestSubscribe` keys are shared with .NET; the remaining limits, guards, Origin policy, and query health are TypeScript extensions.
 
 | TypeScript option | Default | Effect |
 | --- | --- | --- |

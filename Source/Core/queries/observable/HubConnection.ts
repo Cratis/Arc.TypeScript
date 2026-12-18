@@ -91,7 +91,8 @@ export class HubConnection {
     }
 
     /** A POST may await admission to distinguish unauthorized from accepted SSE subscriptions. */
-    subscribe(queryId: string, revision: number | undefined, payload: unknown): Promise<HubSubscriptionOutcome> {
+    subscribe(queryId: string, revision: number | undefined, payload: unknown,
+        onStartupFailure?: (error: unknown) => void): Promise<HubSubscriptionOutcome> {
         if (this.closed) return Promise.resolve(HubSubscriptionOutcome.Stale);
         parseHubQueryId(queryId);
         const request = parseHubRequest(payload);
@@ -124,7 +125,7 @@ export class HubConnection {
             signal: AbortSignal.any([this.#context.signal, subscription.controller.signal]) });
         const runner = new HubSubscriptionRunner(this.server, subscriptionContext, this.output, subscription,
             request, current, completed, this.onChange);
-        const admission = runner.admit();
+        const admission = runner.admit(onStartupFailure);
         subscription.admission = admission;
         return admission;
     }

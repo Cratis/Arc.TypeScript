@@ -6,7 +6,7 @@ import type { ObservableQueryOptions } from '../ObservableQueryOptions.js';
 // Validate the wire syntax before URL parsing can strip delimiters or apply IDNA mappings.
 const originSyntax = /^https?:\/\/(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?|\[[0-9a-f:.]+\])(?::[0-9]+)?$/i;
 
-export function normalizeInitialSseOrigin(origin: string): string | undefined {
+function normalizeInitialSseOrigin(origin: string): string | undefined {
     if (!originSyntax.test(origin) || /\s/.test(origin)) return undefined;
     try { return new URL(origin).origin; }
     catch { return undefined; }
@@ -32,12 +32,14 @@ export async function initialSseOriginAllowed(request: Request, transport: Nativ
         value.split(',').some(token => token.trim().toLowerCase() === 'cross-site'));
     const origin = origins[0]!.trim();
     if (origins.length !== 1 || !origin || /[,\s]/.test(origin)) return false;
-    if (Array.isArray(policy) && policy.some(entry => entry.trim() === '*')) return true;
     const normalized = normalizeInitialSseOrigin(origin);
     if (!normalized) return false;
     const hosts = headerValues(request, transport, 'host');
-    const scheme = (transport?.secure ?? (new URL(request.url).protocol === 'https:')) ? 'https' : 'http';
-    if (hosts.length === 1 && normalizeInitialSseOrigin(`${scheme}://${hosts[0]!.trim()}`) === normalized) return true;
+    const url = new URL(request.url);
+    const scheme = (transport?.secure ?? (url.protocol === 'https:')) ? 'https' : 'http';
+    const authority = transport?.authority ?? (hosts.length === 1 ? hosts[0]!.trim()
+        : hosts.length === 0 && !transport?.rawHeaders ? url.host : undefined);
+    if (authority && normalizeInitialSseOrigin(`${scheme}://${authority}`) === normalized) return true;
     if (typeof policy === 'function') return policy(normalized, request, transport);
-    return policy?.some(entry => normalizeInitialSseOrigin(entry.trim()) === normalized) ?? false;
+    return policy?.includes(normalized) ?? false;
 }

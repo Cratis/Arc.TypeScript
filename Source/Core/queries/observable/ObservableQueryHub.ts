@@ -32,6 +32,7 @@ import type { ShutdownTransaction } from '../../dependencyInjection/ShutdownTran
 const ssePath = '/.cratis/queries/sse';
 const subscribePath = `${ssePath}/subscribe`;
 const unsubscribePath = `${ssePath}/unsubscribe`;
+const sseContentType = 'text/event-stream; charset=utf-8';
 
 /** Owns connection IDs and caller-bound control; query execution stays in per-subscription sessions. */
 export class ObservableQueryHub {
@@ -137,15 +138,17 @@ export class ObservableQueryHub {
     private async openSseWithSubscription(request: Request, searchParams: URLSearchParams,
         resolveNative: () => Promise<NativeRequestContext | undefined>, transport?: NativeRequestTransport): Promise<Response> {
         const options = this.server.options.query;
+        if (options?.singleRequestSubscribe !== true) return new Response(null, { status: 400 });
         try {
-            if (!await initialSseOriginAllowed(request, transport, options?.allowedOrigins))
+            if (!await initialSseOriginAllowed(request, transport, options.allowedOrigins))
                 return new Response(null, { status: 403 });
-            if (options?.singleRequestSubscribe !== true) return new Response(null, { status: 400 });
             const initial = readInitialSseSubscription(searchParams.getAll('subscribe'));
             if (typeof initial === 'number') return new Response(null, { status: initial });
+            if (this.stopping) return this.closedSse();
             return this.openSse(request, await resolveNative(), initial);
         } catch (error) {
-            await this.server.options.logger?.(error, correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')));
+            if (this.stopping) return this.closedSse();
+            await this.logInitialFailure(error, correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')));
             return new Response(null, { status: 500 });
         }
     }
@@ -155,7 +158,9 @@ export class ObservableQueryHub {
         try {
             if (!initial && !await originAllowed(request.headers.get('origin'), request, native, this.server.options))
                 return new Response(null, { status: 403 });
+            if (initial && this.stopping) return this.closedSse();
             const identity = await resolveConnectionContext(this.server, request, native);
+            if (initial && this.stopping) return this.closedSse();
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
             if (!this.canAdmit(identity.context))
                 return new Response(null, { status: 503, headers: { 'retry-after': '1' } });
@@ -166,21 +171,57 @@ export class ObservableQueryHub {
             this.#connections.set(connection.id, connection);
             this.changed();
             const headers = new Headers({
-                'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache',
+                'content-type': sseContentType, 'cache-control': 'no-cache',
                 connection: 'keep-alive', 'x-accel-buffering': 'no',
                 [this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID']: identity.context.correlationId
             });
-            void connection.connect().then(() => initial && connection.subscribe(initial.queryId, initial.revision, initial.request))
-                .catch(async error => {
-                    try { await this.server.options.logger?.(error, identity.context.correlationId); }
-                    finally { await connection.close(); }
-                }).catch(() => output.close());
+            void this.startSse(connection, initial).catch(() => output.close());
             return new Response(output.body, { status: 200, headers });
         } catch (error) {
+            if (initial && this.stopping) return this.closedSse();
             if (error instanceof RehearsalNotAllowed || error instanceof RehearsalMismatch) return error.toResponse();
-            await this.server.options.logger?.(error, correlationId);
+            if (initial) await this.logInitialFailure(error, correlationId);
+            else await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }
+    }
+
+    private get stopping(): boolean { return this.#stopping || this.#disposed; }
+
+    private closedSse(): Response {
+        return new Response(null, { headers: { 'content-type': sseContentType } });
+    }
+
+    private async startSse(connection: HubConnection, initial?: InitialSseSubscription): Promise<void> {
+        try {
+            await connection.connect();
+            if (!initial) return;
+            if (this.stopping) { await connection.close(); return; }
+            await connection.subscribe(initial.queryId, initial.revision, initial.request, error => {
+                // Closing joins this runner, so do not await it from the startup failure callback.
+                void this.failInitialSse(connection, error).catch(() => {});
+            });
+        } catch (error) {
+            if (initial) await this.failInitialSse(connection, error);
+            else {
+                try { await this.server.options.logger?.(error, connection.context.correlationId); }
+                finally { await connection.close(); }
+            }
+        }
+    }
+
+    private async failInitialSse(connection: HubConnection, error: unknown): Promise<void> {
+        const shouldLog = !this.stopping && !connection.closed && !connection.context.signal.aborted;
+        const closing = connection.close();
+        try { if (shouldLog) await this.logInitialFailure(error, connection.context.correlationId); }
+        finally { await closing; }
+    }
+
+    private async logInitialFailure(error: unknown, correlationId: string): Promise<void> {
+        // Do not forward the original message, cause, stack or query arguments to the host logger.
+        const failure = new Error('Initial SSE subscription failed');
+        failure.name = error instanceof Error ? error.constructor.name : typeof error;
+        await this.server.options.logger?.(failure, correlationId);
     }
 
     private async control(request: Request, path: string, native?: NativeRequestContext): Promise<Response> {

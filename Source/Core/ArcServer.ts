@@ -284,9 +284,19 @@ export class ArcServer {
 
     /** Open one query pipeline and service scope until its subscription ends. Caller must close it. */
     openObservableQuery(name: string, input: unknown, context: ExecutionContext, options?: QueryOptions): Promise<ObservableQuerySession> {
+        return this.openObservableSubscription(name, input, context, options, false);
+    }
+
+    /** @internal Let the initial SSE stream handle startup failures without logging query arguments. */
+    openInitialSseQuery(name: string, input: unknown, context: ExecutionContext, options: QueryOptions): Promise<ObservableQuerySession> {
+        return this.openObservableSubscription(name, input, context, options, true);
+    }
+
+    private openObservableSubscription(name: string, input: unknown, context: ExecutionContext,
+        options: QueryOptions | undefined, throwOnOpeningFailure: boolean): Promise<ObservableQuerySession> {
         const needsLanguage = !hasLanguageContext(context) && (serverLocalization.has(this) || explicitUiLanguage() !== undefined);
         const sessionContext = needsLanguage ? this.directContext(context) : context;
-        return this.#sessions.openSession(name, input, sessionContext, options, 'subscription');
+        return this.#sessions.openSession(name, input, sessionContext, options, 'subscription', throwOnOpeningFailure);
     }
 
     /** @internal Admission check for hosting adapters. */

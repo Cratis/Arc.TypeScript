@@ -29,7 +29,7 @@ export class HubSubscriptionRunner {
     ) {}
 
     /** Await pipeline admission, not an indefinitely live source, on SSE control POST. */
-    async admit(): Promise<HubSubscriptionOutcome> {
+    async admit(onStartupFailure?: (error: unknown) => void): Promise<HubSubscriptionOutcome> {
         const tag = this.tag();
         try {
             const operation = this.server.queryOperation(this.request.queryName);
@@ -39,7 +39,9 @@ export class HubSubscriptionRunner {
                 return HubSubscriptionOutcome.Invalid;
             }
             const { input, options } = bindHubRequest(this.request, operation);
-            const session = await this.server.openObservableQuery(this.request.queryName, input, this.context, options);
+            const session = await (onStartupFailure
+                ? this.server.openInitialSseQuery(this.request.queryName, input, this.context, options)
+                : this.server.openObservableQuery(this.request.queryName, input, this.context, options));
             this.subscription.session = session;
             if (!this.isCurrent()) { await this.closeSession(session); return HubSubscriptionOutcome.Stale; }
             if (session.rejection) {
@@ -49,11 +51,16 @@ export class HubSubscriptionRunner {
                 this.onCompleted();
                 return session.rejection.isAuthorized ? HubSubscriptionOutcome.Invalid : HubSubscriptionOutcome.Unauthorized;
             }
-            const delivery = this.deliver(session);
+            const delivery = this.deliver(session, onStartupFailure);
             this.subscription.delivery = delivery;
             void delivery.catch(() => this.output.close());
             return HubSubscriptionOutcome.Accepted;
         } catch (error) {
+            if (onStartupFailure) {
+                if (this.isCurrent()) onStartupFailure(error);
+                this.onCompleted();
+                return HubSubscriptionOutcome.Invalid;
+            }
             if (!this.isCurrent() || this.output.signal.aborted) {
                 if (error instanceof ObservableTransportError)
                     await this.server.options.logger?.(error, this.context.correlationId);
@@ -72,8 +79,9 @@ export class HubSubscriptionRunner {
         }
     }
 
-    private async deliver(session: ObservableQuerySession): Promise<void> {
+    private async deliver(session: ObservableQuerySession, onStartupFailure?: (error: unknown) => void): Promise<void> {
         const tag = this.tag();
+        let delivered = false;
         try {
             for await (const result of session.results()) {
                 if (!this.isCurrent()) return;
@@ -90,10 +98,15 @@ export class HubSubscriptionRunner {
                 await this.output.send({ type: HubFrameType.QueryResult, ...tag, payload: frame.payload });
                 if (!this.isCurrent()) return;
                 frame.commit();
+                delivered = true;
                 this.subscription.lastDataServedAt = new Date().toISOString();
                 if (this.request.queryName !== 'QueryHealth.ObserveHealth') this.onChange();
             }
         } catch (error) {
+            if (onStartupFailure && !delivered) {
+                if (this.isCurrent()) onStartupFailure(error);
+                return;
+            }
             if (error instanceof ObservableTransportError || this.isCurrent() && !this.output.signal.aborted)
                 await this.server.options.logger?.(error, this.context.correlationId);
             if (this.isCurrent() && !this.output.signal.aborted)

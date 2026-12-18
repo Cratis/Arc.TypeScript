@@ -36,7 +36,7 @@ export interface ObservableQueryOptions {
     keepAliveIntervalMs?: number;
     /** Allow a trusted SSE hub GET to carry its first subscription. Off by default. */
     singleRequestSubscribe?: boolean;
-    /** Trusted HTTP(S) origins for WebSocket and SSE; a trimmed `*` is only used for opt-in GET subscriptions. */
+    /** Trusted HTTP or HTTPS Origins for WebSocket and SSE requests. */
     allowedOrigins?: readonly string[] | ((origin: string, request: Request, native?: NativeRequestContext) => boolean | Promise<boolean>);
     /** Expose caller-scoped observable query health; disabled by default. */
     enableObservableHealth?: boolean;
