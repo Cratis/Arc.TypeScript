@@ -70,13 +70,15 @@ describe('when a Drizzle observation reads through an overlay', () => {
         listener.notification?.('arc_changes', `app."${table}"`);
     };
 
-    it.each([branch, rehearsal])('should refresh when only %s changes', async table => {
-        const subscription = await observe(ReadModelOverlay.forBranch('abcdefghij', 'Staging', undefined));
-        change(table, 'changed in a layer');
-        await vi.waitFor(() => titles.should.deep.equal(['a', 'changed in a layer']));
-        subscription.unsubscribe();
-        await vi.waitFor(() => listener.closeCount.should.equal(1));
-    });
+    for (const table of [branch, rehearsal]) {
+        it(`should refresh when only ${table} changes`, async () => {
+            const subscription = await observe(ReadModelOverlay.forBranch('abcdefghij', 'Staging', undefined));
+            change(table, 'changed in a layer');
+            await vi.waitFor(() => titles.should.deep.equal(['a', 'changed in a layer']));
+            subscription.unsubscribe();
+            await vi.waitFor(() => listener.closeCount.should.equal(1));
+        });
+    }
 
     it('should keep refreshing from the base and remaining layer when the branch table is missing', async () => {
         fixture.readModels.run(`drop table "${branch}"`);
