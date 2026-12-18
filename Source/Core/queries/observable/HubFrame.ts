@@ -11,4 +11,5 @@ export interface HubFrame {
     readonly timestamp?: number;
     readonly keepAliveIntervalMs?: number;
     readonly supportsSubscriptionRevisions?: boolean;
+    readonly supportsSingleRequestSubscribe?: true;
 }

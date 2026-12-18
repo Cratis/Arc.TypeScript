@@ -6,6 +6,7 @@ import { observe } from '../execution/observability.js';
 import { WellKnownTelemetryNames } from '../execution/WellKnownTelemetryNames.js';
 import type { ArcServer } from '../ArcServer.js';
 import type { NativeRequestContext } from './NativeRequestContext.js';
+import type { NativeRequestTransport } from './NativeRequestTransport.js';
 import { bindRequestTransport } from './requestTransport.js';
 import type { Operation } from './Operation.js';
 import type { CommandResult } from '../commands/CommandResult.js';
@@ -43,7 +44,7 @@ import { trace } from '@opentelemetry/api';
 /** Bind HTTP handling to the server's execution scopes and observable sessions. */
 export interface RequestBindings {
     readonly identitySchema: Record<string, unknown> | undefined;
-    hubHttp(request: Request, native?: NativeRequestContext): Promise<Response>;
+    hubHttp(request: Request, native?: RoutedRequest['native'], transport?: NativeRequestTransport): Promise<Response>;
     runProvider<T>(context: ExecutionContext, callback: () => T | Promise<T>): Promise<T>;
     runScoped(operation: Operation, input: unknown, context: ExecutionContext, options?: QueryOptions): Promise<CommandResult | QueryResult>;
     validateCommand(operation: Operation, input: unknown, context: ExecutionContext): Promise<CommandResult>;
@@ -180,21 +181,21 @@ function clientAllowedSeverity(value: string | null): Severity {
 
 /** Dispatch a request to a registered endpoint without claiming unrelated routes. */
 export async function handleRequest(server: ArcServer, bindings: RequestBindings, request: Request,
-    native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>)): Promise<Response | null> {
+    native?: RoutedRequest['native'], transport?: NativeRequestTransport): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (!server.endpoints.has(path)) return null;
     const localization = serverLocalization.get(server);
     const language = localization?.select(request);
-    const result = await dispatchRequest(server, bindings, request, path, native, language);
+    const result = await dispatchRequest(server, bindings, request, path, native, language, transport);
     if (result && localization && language !== undefined) localization.applyHeaders(result.headers, language);
     return result;
 }
 
 async function dispatchRequest(server: ArcServer, bindings: RequestBindings, request: Request, path: string,
-    native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>), language?: string): Promise<Response | null> {
+    native?: RoutedRequest['native'], language?: string, transport?: NativeRequestTransport): Promise<Response | null> {
     if (path === '/.cratis/queries/ws') return new Response(null, { status: 426, headers: { upgrade: 'websocket' } });
     if (path === '/.cratis/queries/sse' || path === '/.cratis/queries/sse/subscribe' || path === '/.cratis/queries/sse/unsubscribe')
-        return bindings.hubHttp(request, typeof native === 'function' ? await native() : native);
+        return bindings.hubHttp(request, native, transport);
     const operation = server.routes.get(path);
     const header = server.options.correlationId?.httpHeader ?? 'X-Correlation-ID';
     const correlationId = correlation(request.headers.get(header));

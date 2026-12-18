@@ -3,6 +3,7 @@
 import { Hono } from 'hono';
 import type { Context, Env, MiddlewareHandler } from 'hono';
 import { IncomingMessage, type Server as HttpServer } from 'node:http';
+import { TLSSocket } from 'node:tls';
 import { createHonoWebSockets } from './WebSocketMount.js';
 export { createHonoWebSockets } from './WebSocketMount.js';
 export { serveCratisArc } from './serveCratisArc.js';
@@ -36,6 +37,9 @@ export function cratisArc<E extends Env>(application: ArcServer | ArcApplication
             if (url.origin !== 'http://arc.invalid' || url.pathname !== source.pathname) return next();
         }
         const target = new URL(`${path}${source.search}`, 'http://arc.invalid');
+        const transport = incoming instanceof IncomingMessage
+            ? { rawHeaders: incoming.rawHeaders, secure: incoming.socket instanceof TLSSocket && incoming.socket.encrypted === true }
+            : { secure: source.protocol === 'https:' };
         const result = await server.handle(new Request(target, context.req.raw), async () => {
             const verified = await native?.(context);
             const peer = incoming && typeof incoming === 'object' && 'socket' in incoming &&
@@ -43,7 +47,7 @@ export function cratisArc<E extends Env>(application: ArcServer | ArcApplication
                 ? incoming.socket.remoteAddress as string | undefined : undefined;
             return { ...incoming instanceof IncomingMessage ? nodeRequestTransport(incoming) : {}, ...verified,
                 remoteAddress: verified?.remoteAddress ?? peer };
-        });
+        }, transport);
         if (!result) return next();
         const existing = context.res.headers.getSetCookie();
         const headers = new Headers(result.headers);

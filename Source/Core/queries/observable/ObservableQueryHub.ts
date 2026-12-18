@@ -12,6 +12,11 @@ import { originAllowed } from './originAllowed.js';
 import { BadRequest } from '../../http/BadRequest.js';
 import { body } from '../../http/body.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
+import type { NativeRequestTransport } from '../../http/NativeRequestTransport.js';
+import type { InitialSseSubscription } from './InitialSseSubscription.js';
+import { readInitialSseSubscription } from './readInitialSseSubscription.js';
+import { initialSseOriginAllowed } from './initialSseOriginAllowed.js';
+import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { HubConnection } from './HubConnection.js';
 import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { parseHubRequest } from './parseHubRequest.js';
@@ -91,14 +96,18 @@ export class ObservableQueryHub {
     }
 
     /** SSE connections capture their caller so later control requests cannot cross identity boundaries. */
-    async http(request: Request, native?: NativeRequestContext): Promise<Response> {
-        const path = new URL(request.url).pathname;
-        if (path === ssePath) {
+    async http(request: Request, native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>),
+        transport?: NativeRequestTransport): Promise<Response> {
+        const { pathname, searchParams } = new URL(request.url);
+        const resolveNative = async () => typeof native === 'function' ? native() : native;
+        if (pathname === ssePath) {
             if (request.method !== 'GET') return this.methodNotAllowed('GET');
-            return this.openSse(request, native);
+            if (!searchParams.has('subscribe')) return this.openSse(request, await resolveNative());
+            return this.openSseWithSubscription(request, searchParams, resolveNative,
+                transport ?? (typeof native === 'function' ? undefined : native));
         }
         if (request.method !== 'POST') return this.methodNotAllowed('POST');
-        if (path === subscribePath || path === unsubscribePath) return this.control(request, path, native);
+        if (pathname === subscribePath || pathname === unsubscribePath) return this.control(request, pathname, await resolveNative());
         return new Response(null, { status: 404 });
     }
 
@@ -125,10 +134,26 @@ export class ObservableQueryHub {
         if (failures.length) throw new AggregateError(failures, 'Observable hub shutdown failed');
     }
 
-    private async openSse(request: Request, native?: NativeRequestContext): Promise<Response> {
+    private async openSseWithSubscription(request: Request, searchParams: URLSearchParams,
+        resolveNative: () => Promise<NativeRequestContext | undefined>, transport?: NativeRequestTransport): Promise<Response> {
+        const options = this.server.options.query;
+        try {
+            if (!await initialSseOriginAllowed(request, transport, options?.allowedOrigins))
+                return new Response(null, { status: 403 });
+            if (options?.singleRequestSubscribe !== true) return new Response(null, { status: 400 });
+            const initial = readInitialSseSubscription(searchParams.getAll('subscribe'));
+            if (typeof initial === 'number') return new Response(null, { status: initial });
+            return this.openSse(request, await resolveNative(), initial);
+        } catch (error) {
+            await this.server.options.logger?.(error, correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')));
+            return new Response(null, { status: 500 });
+        }
+    }
+
+    private async openSse(request: Request, native?: NativeRequestContext, initial?: InitialSseSubscription): Promise<Response> {
         const correlationId = correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID'));
         try {
-            if (!await originAllowed(request.headers.get('origin'), request, native, this.server.options))
+            if (!initial && !await originAllowed(request.headers.get('origin'), request, native, this.server.options))
                 return new Response(null, { status: 403 });
             const identity = await resolveConnectionContext(this.server, request, native);
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
@@ -145,10 +170,11 @@ export class ObservableQueryHub {
                 connection: 'keep-alive', 'x-accel-buffering': 'no',
                 [this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID']: identity.context.correlationId
             });
-            void connection.connect().catch(async error => {
-                try { await this.server.options.logger?.(error, identity.context.correlationId); }
-                finally { await connection.close(); }
-            }).catch(() => output.close());
+            void connection.connect().then(() => initial && connection.subscribe(initial.queryId, initial.revision, initial.request))
+                .catch(async error => {
+                    try { await this.server.options.logger?.(error, identity.context.correlationId); }
+                    finally { await connection.close(); }
+                }).catch(() => output.close());
             return new Response(output.body, { status: 200, headers });
         } catch (error) {
             if (error instanceof RehearsalNotAllowed || error instanceof RehearsalMismatch) return error.toResponse();
@@ -177,8 +203,8 @@ export class ObservableQueryHub {
             if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
                 !this.sameCaller(connection, identity.context))
                 return new Response(null, { status: 404 });
-            const revision = connection.revision(raw);
-            const queryId = connection.queryId(raw.queryId);
+            const revision = parseHubRevision(raw);
+            const queryId = parseHubQueryId(raw.queryId);
             if (path === unsubscribePath) {
                 await connection.unsubscribe(queryId, revision);
                 return new Response(null, { status: 200 });

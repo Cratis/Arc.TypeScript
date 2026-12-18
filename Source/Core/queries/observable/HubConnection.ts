@@ -12,6 +12,7 @@ import { HubSubscriptionRunner } from './HubSubscriptionRunner.js';
 import type { HubTransport } from './HubTransport.js';
 import { ObservableTransfer } from './ObservableTransfer.js';
 import { parseHubRequest } from './parseHubRequest.js';
+import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { SubscriptionRevisions } from './SubscriptionRevisions.js';
 import { observableCallerKey } from './observableCallerKey.js';
 import { clonePrincipal } from './clonePrincipal.js';
@@ -56,8 +57,10 @@ export class HubConnection {
 
     /** Advertise revisions promptly, including when a WS client sent a legacy Subscribe on open. */
     async connect(): Promise<void> {
+        const singleRequestSubscribe = this.protocol === 'SSE' && this.server.options.query?.singleRequestSubscribe === true;
         await this.output.send({ type: HubFrameType.Connected, payload: this.id,
-            keepAliveIntervalMs: this.intervalMs, supportsSubscriptionRevisions: true });
+            keepAliveIntervalMs: this.intervalMs, supportsSubscriptionRevisions: true,
+            ...(singleRequestSubscribe ? { supportsSingleRequestSubscribe: true } : {}) });
         this.#keepAlive.start();
     }
 
@@ -75,8 +78,8 @@ export class HubConnection {
             }
             if (message.type === HubFrameType.Pong) return;
             if (message.type !== HubFrameType.Subscribe && message.type !== HubFrameType.Unsubscribe) throw new BadRequest();
-            const queryId = this.queryId(message.queryId);
-            const revision = this.revision(message);
+            const queryId = parseHubQueryId(message.queryId);
+            const revision = parseHubRevision(message);
             if (message.type === HubFrameType.Unsubscribe) {
                 void this.unsubscribe(queryId, revision).catch(() => this.close()).catch(() => {});
                 return;
@@ -90,7 +93,7 @@ export class HubConnection {
     /** A POST may await admission to distinguish unauthorized from accepted SSE subscriptions. */
     subscribe(queryId: string, revision: number | undefined, payload: unknown): Promise<HubSubscriptionOutcome> {
         if (this.closed) return Promise.resolve(HubSubscriptionOutcome.Stale);
-        this.queryId(queryId);
+        parseHubQueryId(queryId);
         const request = parseHubRequest(payload);
         const previous = this.#subscriptions.get(queryId);
         if (!previous && this.#states.activeCount >= this.server.observableLimits.hubSubscriptionsPerConnection) {
@@ -127,7 +130,7 @@ export class HubConnection {
     }
 
     async unsubscribe(queryId: string, revision?: number): Promise<void> {
-        if (!this.#states.unsubscribe(this.queryId(queryId), revision)) return;
+        if (!this.#states.unsubscribe(parseHubQueryId(queryId), revision)) return;
         const current = this.#subscriptions.get(queryId);
         this.#subscriptions.delete(queryId);
         this.onChange();
@@ -254,17 +257,5 @@ export class HubConnection {
         })();
         void this.#closing.catch(() => {});
         return this.#closing;
-    }
-
-    revision(message: Record<string, unknown>): number | undefined {
-        if (!Object.hasOwn(message, 'revision')) return undefined;
-        if (!SubscriptionRevisions.valid(message.revision)) throw new BadRequest();
-        return message.revision;
-    }
-
-    queryId(value: unknown): string {
-        if (typeof value !== 'string' || value.length < 1 || value.length > 256 || !/^[A-Za-z0-9_-]+$/.test(value))
-            throw new BadRequest();
-        return value;
     }
 }
