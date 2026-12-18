@@ -10,11 +10,13 @@ import type { SimpleMemberDecorator } from '../reflection/SimpleMemberDecorator.
 export function roles(...references: RoleReference[]): DualClassDecorator & SimpleMemberDecorator {
     if (!references.length) throw new Error('Roles must not be empty');
     const declarations: RoleDeclaration[] = [];
+    const named: string[] = [];
     const names = references.map(reference => {
-        if (typeof reference !== 'string') declarations.push(declarationOf(reference));
+        if (typeof reference === 'string') named.push(reference);
+        else declarations.push(declarationOf(reference));
         const name = roleNameOf(reference);
         if (!name.trim()) throw new Error('Roles must not be empty');
         return name;
     });
-    return authorizationDecorator(attachRoleDeclarations({ roles: names, authenticated: true }, declarations));
+    return authorizationDecorator(attachRoleDeclarations({ roles: names, authenticated: true }, declarations, named));
 }
