@@ -16,7 +16,7 @@ sequenceDiagram
     Arc->>Arc: Authenticate the request
     Arc->>Arc: Resolve the tenant
     Arc->>Provider: provide(principal, context) in a new service scope
-    Provider-->>Arc: details, or undefined
+    Provider-->>Arc: details (optionally with display roles), or undefined
     Arc->>Arc: Validate details against the declared shape
     Arc-->>Browser: 200 JSON and Set-Cookie .cratis-identity
 ```
@@ -61,6 +61,8 @@ export class DirectoryDetails implements IdentityDetailsProvider {
 `Directory` is your own service, registered with `builder.services.addScoped(Directory, ...)`. Arc disposes the scope after the provider finishes, also when it denies or fails.
 
 To keep someone out of the application, return `undefined`. Arc answers 403 for that caller. This decision controls `/.cratis/me` only: commands and queries still need their own [authorization](../core/authorization.md).
+
+If the UI needs to see extra roles, return an [`IdentityDetailsWithRoles` result](contracts.md#identitydetailsprovider). Arc combines those roles with the principal's roles in the JSON and cookie. A role supplied only by the provider can affect what the UI shows, but it cannot grant access to a command or query.
 
 ## Every answer from /.cratis/me
 
