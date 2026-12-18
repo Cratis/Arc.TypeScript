@@ -6,6 +6,7 @@ import type { Role, RoleDeclaration, RoleOptions, RoleReference } from './Role.j
 const inventory = new Map<string, RoleDeclaration[]>();
 const defined = new Map<string, RoleDeclaration[]>();
 const declarationsByRequirement = new WeakMap<Authorization, readonly RoleDeclaration[]>();
+const namesByRequirement = new WeakMap<Authorization, readonly string[]>();
 
 function nameOf(reference: RoleReference): string {
     if (typeof reference === 'string') return reference;
@@ -92,10 +93,16 @@ export function definedRole(name: string): RoleDeclaration | undefined {
     return entries[0];
 }
 
-/** Associate typed declarations with the authorization requirement that uses them. */
-export function attachRoleDeclarations(requirement: Authorization, declarations: readonly RoleDeclaration[]): Authorization {
+/** Associate typed declarations, and the roles given only by name, with the authorization requirement that uses them. */
+export function attachRoleDeclarations(requirement: Authorization, declarations: readonly RoleDeclaration[], names: readonly string[] = []): Authorization {
     if (declarations.length) declarationsByRequirement.set(requirement, declarations.map(register));
+    namesByRequirement.set(requirement, names);
     return requirement;
+}
+
+/** The roles a requirement gives only by name; all of its roles when it was not declared with `roles`. */
+export function roleNamesFor(requirement: Authorization): readonly string[] {
+    return namesByRequirement.get(requirement) ?? requirement.roles ?? [];
 }
 
 export function roleDeclarationsFor(requirement: Authorization): readonly RoleDeclaration[] {
