@@ -12,12 +12,12 @@ describe('when building the authorization manifest', () => {
     let manifest: ReturnType<typeof authorizationManifest>;
     beforeEach(() => {
         reset();
-        defineRole('Reader', { description: 'Reads the workspace' });
+        const reader = defineRole('Reader', { description: 'Reads the workspace' });
         manifest = authorizationManifest([
             { kind: 'command', name: 'Rename', namespace: 'Workspaces', authorization: { authenticated: true, roles: [Maintainer.name, 'Auditor'] } },
             { kind: 'query', name: 'Details', namespace: 'Workspaces', authorization: { anonymous: true } },
             { kind: 'query', name: 'Hidden', internal: true, authorization: { roles: ['Secret'] } }
-        ], [Maintainer]);
+        ], [Maintainer, reader]);
     });
     afterEach(() => reset());
     it('should list the declared roles and every role an operation names, by name', () => manifest.roles.map(role => role.name).should.deep.equal(['Auditor', 'Maintainer', 'Reader']));

@@ -1,8 +1,10 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import type { Authorization } from './Authorization.js';
 import type { Role, RoleDeclaration, RoleOptions, RoleReference } from './Role.js';
 
-const registry = new Map<string, RoleDeclaration>();
+const inventory = new Map<string, RoleDeclaration[]>();
+const declarationsByRequirement = new WeakMap<Authorization, readonly RoleDeclaration[]>();
 
 function nameOf(reference: RoleReference): string {
     if (typeof reference === 'string') return reference;
@@ -60,21 +62,42 @@ export function roleNameOf(reference: RoleReference): string {
     return nameOf(reference);
 }
 
-/** Record a declaration so the authorization manifest can say it, refusing a second one that says something else. */
+/** Remember a declaration for the legacy process-wide inventory, without resolving conflicts between servers. */
 export function register(declaration: RoleDeclaration): RoleDeclaration {
-    const existing = registry.get(declaration.name);
-    if (existing && !same(existing, declaration))
-        throw new Error(`The role '${declaration.name}' is declared more than once with different descriptions, carried roles, operator restriction or system owner marker`);
-    registry.set(declaration.name, existing ?? declaration);
+    const entries = inventory.get(declaration.name) ?? [];
+    if (!entries.some(existing => same(existing, declaration))) entries.push(declaration);
+    inventory.set(declaration.name, entries);
     return declaration;
 }
 
-/** The roles declared so far, as values and as classes used in a declaration, ordered by name. */
-export function declaredRoles(): readonly RoleDeclaration[] {
-    return [...registry.values()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+/** Associate typed declarations with the authorization requirement that uses them. */
+export function attachRoleDeclarations(requirement: Authorization, declarations: readonly RoleDeclaration[]): Authorization {
+    if (declarations.length) declarationsByRequirement.set(requirement, declarations.map(register));
+    return requirement;
 }
 
-/** Forget what was declared; for tests. */
+export function roleDeclarationsFor(requirement: Authorization): readonly RoleDeclaration[] {
+    return declarationsByRequirement.get(requirement) ?? [];
+}
+
+/** Add a role to this manifest, rejecting conflicting declarations in the same application. */
+export function registerManifestRole(declarations: Map<string, RoleDeclaration>, declaration: RoleDeclaration): void {
+    const existing = declarations.get(declaration.name);
+    if (existing && !same(existing, declaration))
+        throw new Error(`The role '${declaration.name}' is declared more than once with different descriptions, carried roles, operator restriction or system owner marker`);
+    declarations.set(declaration.name, existing ?? declaration);
+}
+
+/**
+ * The process-wide inventory of role values and declarations used in decorators, ordered by name.
+ * Different declarations of the same name from different applications can coexist here.
+ * @deprecated To read the roles of an application, use its authorization manifest instead.
+ */
+export function declaredRoles(): readonly RoleDeclaration[] {
+    return [...inventory.values()].flat().sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+/** Forget the process-wide inventory; for tests. */
 export function resetDeclaredRoles(): void {
-    registry.clear();
+    inventory.clear();
 }

@@ -18,6 +18,8 @@
   href: configuration/toc.yml
 - name: Migrating to secure discovery defaults
   href: upgrading/secure-defaults.md
+- name: Migrating role declarations
+  href: upgrading/role-declarations.md
 - name: Commands
   href: commands/toc.yml
 - name: Queries

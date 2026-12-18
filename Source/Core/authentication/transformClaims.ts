@@ -14,6 +14,13 @@ export interface ClaimsTransformationOptions {
 
 type Authentication = { principal?: Principal; failed: boolean };
 
+function withoutStaleClaimValues(previous: Principal, candidate: Principal): Principal {
+    // A transformation that replaces claims must explicitly supply a new view, not keep stale grants via spread.
+    if (candidate?.claimValues === undefined) return candidate;
+    return candidate.claims !== previous.claims && candidate.claimValues === previous.claimValues
+        ? { ...candidate, claimValues: undefined } : candidate;
+}
+
 /**
  * Applies the claims transformations and then the roles providers to an authenticated principal.
  *
@@ -32,7 +39,7 @@ export async function transformClaims(authentication: Authentication, request: R
         const result = await transformation(principal, request);
         if (result.status === ClaimsTransformationStatus.Failed) return refused(options, result.reason ?? 'claims transformation could not complete the principal');
         if (result.status !== ClaimsTransformationStatus.Transformed) throw new Error('Claims transformation returned an unknown outcome');
-        const next = authenticatedOrUndefined(result.principal);
+        const next = authenticatedOrUndefined(withoutStaleClaimValues(principal, result.principal));
         if (next === undefined) return refused(options, 'claims transformation returned a principal that is not authenticated');
         principal = next;
     }

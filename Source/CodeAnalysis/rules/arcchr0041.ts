@@ -11,10 +11,63 @@ const writes = new Set(['insertOne', 'insertMany', 'updateOne', 'updateMany', 'r
 
 const chronicleModules = ['@cratis/chronicle', '@cratis/chronicle/readModels', '@cratis/chronicle/projections', '@cratis/chronicle/reducers'];
 
-/** Decorators that make a class a Chronicle read model or declare how a projection or reducer builds it. */
+/**
+ * Decorators that make a class a Chronicle read model or declare how a projection or reducer builds it.
+ * `nested` is left out, as in the .NET analyzer: it only marks a child object of a model that is backed by its other decorators.
+ */
 const backingDecorators = ['readModel', 'projection', 'reducer', 'passive', 'fromEvent', 'fromEvery', 'fromAll', 'fromAllEvents',
     'setFrom', 'setFromContext', 'setValue', 'addFrom', 'subtractFrom', 'increment', 'decrement', 'count', 'join', 'childrenFrom',
-    'nested', 'removedWith', 'removedWithJoin', 'clearWith', 'variantOf'];
+    'removedWith', 'removedWithJoin', 'clearWith', 'variantOf'];
+
+/** The argument of a projection or reducer class decorator that names the read model it builds. */
+const readModelArgument: Record<string, number> = { projection: 1, reducer: 2 };
+
+/** Read models that a projection or reducer class elsewhere in the program builds, per program. */
+const targetsByProgram = new WeakMap<ts.Program, Set<ts.Symbol>>();
+
+function chronicleImport(checker: ts.TypeChecker, expression: ts.Expression, name: string): boolean {
+    return chronicleModules.some(source => tsImported(checker, expression, source, name));
+}
+
+/** The read model named by a `@projection(id, Model)` or `@reducer(id, sequence, Model)` decorator. */
+function decoratorTarget(checker: ts.TypeChecker, decorator: ts.Decorator): ts.Symbol | undefined {
+    const call = decorator.expression;
+    if (!ts.isCallExpression(call)) return undefined;
+    const index = Object.entries(readModelArgument).find(([name]) => chronicleImport(checker, call.expression, name))?.[1];
+    const model = index === undefined ? undefined : call.arguments[index];
+    return model && checker.getSymbolAtLocation(model);
+}
+
+/** The read model named by an `implements IProjectionFor<Model>` clause. */
+function heritageTarget(checker: ts.TypeChecker, heritage: ts.ExpressionWithTypeArguments): ts.Symbol | undefined {
+    const model = heritage.typeArguments?.[0];
+    return model && chronicleImport(checker, heritage.expression, 'IProjectionFor') ? checker.getTypeFromTypeNode(model).getSymbol() : undefined;
+}
+
+/**
+ * Collect the read models targeted by `@projection(id, Model)`, `@reducer(id, sequence, Model)` and `implements IProjectionFor<Model>`,
+ * the TypeScript counterparts of IProjectionFor and IReducerFor in the .NET analyzer.
+ */
+function projectionTargets(program: ts.Program, checker: ts.TypeChecker): Set<ts.Symbol> {
+    const cached = targetsByProgram.get(program);
+    if (cached) return cached;
+    const targets = new Set<ts.Symbol>();
+    const add = (symbol: ts.Symbol | undefined) => {
+        if (symbol) targets.add(symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol);
+    };
+    const visit = (node: ts.Node) => {
+        if (ts.isClassLike(node)) {
+            (ts.getDecorators(node) ?? []).forEach(decorator => add(decoratorTarget(checker, decorator)));
+            (node.heritageClauses ?? []).flatMap(clause => clause.types).forEach(heritage => add(heritageTarget(checker, heritage)));
+        }
+        ts.forEachChild(node, visit);
+    };
+    for (const file of program.getSourceFiles()) {
+        if (!file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file)) visit(file);
+    }
+    targetsByProgram.set(program, targets);
+    return targets;
+}
 
 /** Warn when application code writes a Chronicle-backed read model through its MongoDB collection. */
 export const arcchr0041 = ESLintUtils.RuleCreator.withoutDocs({
@@ -25,14 +78,20 @@ export const arcchr0041 = ESLintUtils.RuleCreator.withoutDocs({
     create(context) {
         const types = typesFor(context);
         if (!types) return {};
-        const { checker } = types;
+        const { checker, program } = types;
+        let targets: Set<ts.Symbol> | undefined;
+        const isTarget = (type: ts.Type): boolean => {
+            const symbol = type.getSymbol();
+            return symbol !== undefined && (targets ??= projectionTargets(program, checker)).has(symbol);
+        };
         const hasBackingDecorator = (declaration: ts.Node): boolean =>
             ts.canHaveDecorators(declaration) && (ts.getDecorators(declaration) ?? []).some(decorator => {
                 const expression = ts.isCallExpression(decorator.expression) ? decorator.expression.expression : decorator.expression;
                 return chronicleModules.some(source => backingDecorators.some(name => tsImported(checker, expression, source, name)));
             });
-        const isBacked = (type: ts.Type): boolean => type.getSymbol()?.declarations?.some(declaration =>
-            ts.isClassDeclaration(declaration) && (hasBackingDecorator(declaration) || declaration.members.some(hasBackingDecorator))) ?? false;
+        const isBacked = (type: ts.Type): boolean => (type.getSymbol()?.declarations?.some(declaration =>
+            ts.isClassDeclaration(declaration) && (hasBackingDecorator(declaration) || declaration.members.some(hasBackingDecorator))) ?? false) ||
+            isTarget(type);
         const declaredIn = (type: ts.Type, name: string, fragment: RegExp): boolean => type.getSymbol()?.name === name &&
             (type.getSymbol()?.declarations?.some(declaration => fragment.test(declaration.getSourceFile().fileName)) ?? false);
         const typeArgument = (type: ts.Type): ts.Type | undefined =>
