@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { authorizationRequirements } from './authorizationRequirements.js';
-import { declarationForName, declarationOf, registerManifestRole, roleDeclarationsFor } from './roleDeclarations.js';
+import { declarationOf, definedRole, registerManifestRole, roleDeclarationsFor } from './roleDeclarations.js';
 import type { Authorization } from './Authorization.js';
 import type { RoleDeclaration, RoleReference } from './Role.js';
 
@@ -54,6 +54,24 @@ function operationOf(source: ManifestSource): AuthorizationManifestOperation {
     };
 }
 
+function namesReferencedAsStrings(requirement: Authorization): string[] {
+    const attached = new Set(roleDeclarationsFor(requirement).map(declaration => declaration.name));
+    return (requirement.roles ?? []).filter(name => !attached.has(name));
+}
+
+const manifests = new WeakMap<object, AuthorizationManifest>();
+
+/** Remember the manifest a server validated at startup, so later declarations elsewhere in the process do not change it. */
+export function rememberAuthorizationManifest(server: object, manifest: AuthorizationManifest): AuthorizationManifest {
+    manifests.set(server, manifest);
+    return manifest;
+}
+
+/** The manifest a server validated at startup. */
+export function authorizationManifestOf(server: object): AuthorizationManifest | undefined {
+    return manifests.get(server);
+}
+
 /**
  * Build the authorization manifest.
  *
@@ -69,10 +87,14 @@ export function authorizationManifest(operations: readonly ManifestSource[], dec
     const typed = declared.filter(reference => typeof reference !== 'string').map(declarationOf);
     for (const declaration of [...typed, ...requirements.flatMap(roleDeclarationsFor)])
         registerManifestRole(roles, declaration);
+    // A role referenced by name takes the declaration made for it with `defineRole`, which must agree with any the application attaches.
+    for (const name of new Set([...named, ...requirements.flatMap(namesReferencedAsStrings)])) {
+        const declaration = definedRole(name);
+        if (declaration) registerManifestRole(roles, declaration);
+    }
     const listed = sources.map(operationOf)
         .sort((a, b) => ordinal(a.kind, b.kind) || ordinal(a.name, b.name));
-    // A role referenced only by name keeps the declaration made for it with `defineRole`, unless the application declares it itself.
     for (const name of [...named, ...listed.flatMap(operation => operation.roles)])
-        if (!roles.has(name)) roles.set(name, declarationForName(name));
+        if (!roles.has(name)) roles.set(name, declarationOf(name));
     return { roles: [...roles.values()].sort((a, b) => ordinal(a.name, b.name)), operations: listed };
 }

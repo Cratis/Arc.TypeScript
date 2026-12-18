@@ -10,12 +10,18 @@ const startServer = async (): Promise<void> => {
     const application = await new ArcApplicationBuilder({ environmentName: 'Development' }).add(Assist).build();
     await application.dispose();
 };
+const startServerListingIt = async (): Promise<void> => {
+    @command()
+    class Assist { handle() { /* No-op */ } }
+    const application = await new ArcApplicationBuilder({ environmentName: 'Development', roles: ['Support'] }).add(Assist).build();
+    await application.dispose();
+};
 const buildManifest = (): Promise<void> => {
     authorizationManifest([{ kind: 'command', name: 'Assist', authorization: { roles: ['Support'] } }]);
     return Promise.resolve();
 };
 
-for (const { when, attempt } of [{ when: 'starting a server', attempt: startServer }, { when: 'building the manifest', attempt: buildManifest }]) {
+for (const { when, attempt } of [{ when: 'starting a server', attempt: startServer }, { when: 'starting a server listing it in its roles', attempt: startServerListingIt }, { when: 'building the manifest', attempt: buildManifest }]) {
     for (const { field, conflictingRole } of [
         { field: 'operator restriction', conflictingRole: () => defineRole('Support', { description: 'Helps customers', operatorOnly: true }) },
         { field: 'system owner marker', conflictingRole: () => defineSystemOwnerRole('Support', { description: 'Helps customers' }) }

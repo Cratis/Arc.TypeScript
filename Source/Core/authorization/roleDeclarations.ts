@@ -4,6 +4,7 @@ import type { Authorization } from './Authorization.js';
 import type { Role, RoleDeclaration, RoleOptions, RoleReference } from './Role.js';
 
 const inventory = new Map<string, RoleDeclaration[]>();
+const defined = new Map<string, RoleDeclaration[]>();
 const declarationsByRequirement = new WeakMap<Authorization, readonly RoleDeclaration[]>();
 
 function nameOf(reference: RoleReference): string {
@@ -33,7 +34,9 @@ function normalized(name: string, description: string | undefined, carries: read
  * @returns The declaration.
  */
 export function defineRole(name: string, options: RoleOptions = {}): RoleDeclaration {
-    return register(normalized(name, options.description, options.carries, options.operatorOnly, options.systemOwner));
+    const declaration = register(normalized(name, options.description, options.carries, options.operatorOnly, options.systemOwner));
+    remember(defined, declaration);
+    return declaration;
 }
 
 /**
@@ -64,25 +67,29 @@ export function roleNameOf(reference: RoleReference): string {
 
 /** Remember a declaration for the legacy process-wide inventory, without resolving conflicts between servers. */
 export function register(declaration: RoleDeclaration): RoleDeclaration {
-    const entries = inventory.get(declaration.name) ?? [];
-    if (!entries.some(existing => same(existing, declaration))) entries.push(declaration);
-    inventory.set(declaration.name, entries);
+    remember(inventory, declaration);
     return declaration;
 }
 
+function remember(declarations: Map<string, RoleDeclaration[]>, declaration: RoleDeclaration): void {
+    const entries = declarations.get(declaration.name) ?? [];
+    if (!entries.some(existing => same(existing, declaration))) entries.push(declaration);
+    declarations.set(declaration.name, entries);
+}
+
 /**
- * The declaration a role referenced only by name stands for: the process-wide declaration when exactly one says
- * something about it, otherwise a role that says nothing more.
+ * The declaration made with `defineRole` or `defineSystemOwnerRole` for a role referenced by name, if any.
+ * Roles declared as classes or attached by decorators are not considered, so they stay with the application that uses them.
  *
  * @param name The role name.
- * @returns The declaration.
- * @throws When the process holds declarations of the name that disagree, since the name alone cannot say which applies.
+ * @returns The declaration, or undefined when no one defined the name.
+ * @throws When the process holds definitions of the name that disagree, since the name alone cannot say which applies.
  */
-export function declarationForName(name: string): RoleDeclaration {
-    const entries = inventory.get(name) ?? [];
+export function definedRole(name: string): RoleDeclaration | undefined {
+    const entries = defined.get(name) ?? [];
     if (entries.length > 1)
-        throw new Error(`The role '${name}' is referenced by name but declared more than once with different descriptions, carried roles, operator restriction or system owner marker; reference the declaration instead of the name`);
-    return entries[0] ?? declarationOf(name);
+        throw new Error(`The role '${name}' is referenced by name but defined more than once with different descriptions, carried roles, operator restriction or system owner marker; reference the declaration instead of the name`);
+    return entries[0];
 }
 
 /** Associate typed declarations with the authorization requirement that uses them. */
@@ -115,4 +122,5 @@ export function declaredRoles(): readonly RoleDeclaration[] {
 /** Forget the process-wide inventory; for tests. */
 export function resetDeclaredRoles(): void {
     inventory.clear();
+    defined.clear();
 }

@@ -7,13 +7,14 @@ import { resetDeclaredRoles } from '../roleDeclarations.js';
 function build(): Promise<FetchArcApplication> {
     defineRole('Support', { description: 'Helps customers', carries: ['Reader'], operatorOnly: true });
     defineSystemOwnerRole('Owner', { description: 'Runs the service' });
+    defineRole('Archivist', { description: 'Keeps records', operatorOnly: true });
     @command()
     @roles('Support')
     class Assist { handle() { /* No-op */ } }
     @command()
     @authorize({ roles: ['Owner'] })
     class Suspend { handle() { /* No-op */ } }
-    return new ArcApplicationBuilder({ environmentName: 'Development' }).add(Assist).add(Suspend).build();
+    return new ArcApplicationBuilder({ environmentName: 'Development', roles: ['Archivist'] }).add(Assist).add(Suspend).build();
 }
 
 describe('when an application references roles declared with defineRole by name', () => {
@@ -32,4 +33,5 @@ describe('when an application references roles declared with defineRole by name'
     it('should keep what the role is for', () => role('Support').description.should.equal('Helps customers'));
     it('should keep what the role carries', () => [...role('Support').carries].should.deep.equal(['Reader']));
     it('should keep the system owner marker', () => role('Owner').systemOwner.should.be.true);
+    it('should keep the declaration of a role the application lists by name', () => role('Archivist').operatorOnly.should.be.true);
 });
