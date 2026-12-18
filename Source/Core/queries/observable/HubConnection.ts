@@ -11,6 +11,9 @@ import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { HubSubscriptionRunner } from './HubSubscriptionRunner.js';
 import type { HubTransport } from './HubTransport.js';
 import { ObservableTransfer } from './ObservableTransfer.js';
+import { guardedHubOperation } from './guardedHubOperation.js';
+import { callerIdentityNames, callerIdentityUnavailable } from '../callerIdentity.js';
+import type { HubRequest } from './HubRequest.js';
 import { parseHubRequest } from './parseHubRequest.js';
 import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { SubscriptionRevisions } from './SubscriptionRevisions.js';
@@ -95,7 +98,11 @@ export class HubConnection {
         onStartupFailure?: (error: unknown) => void): Promise<HubSubscriptionOutcome> {
         if (this.closed) return Promise.resolve(HubSubscriptionOutcome.Stale);
         parseHubQueryId(queryId);
-        const request = parseHubRequest(payload);
+        // An unidentified caller is refused before the payload is validated; a malformed value must not turn that into a 400.
+        const guarded = guardedHubOperation(this.server, payload);
+        const refused = guarded !== undefined && callerIdentityUnavailable(guarded.callerIdentities, this.#context);
+        const request: HubRequest = refused ? { queryName: (payload as HubRequest).queryName }
+            : parseHubRequest(payload, callerIdentityNames(guarded?.callerIdentities));
         const previous = this.#subscriptions.get(queryId);
         if (!previous && this.#states.activeCount >= this.server.observableLimits.hubSubscriptionsPerConnection) {
             return this.output.send({ type: HubFrameType.Error, queryId,

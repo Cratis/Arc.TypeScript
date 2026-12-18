@@ -7,4 +7,6 @@ export interface InitialSseSubscription {
     readonly queryId: string;
     readonly revision: number | undefined;
     readonly request: HubRequest;
+    /** The request was not valid, but names a query that reads the caller's identity; it is refused or rejected once the caller is known. */
+    readonly unvalidated?: true;
 }

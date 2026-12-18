@@ -88,11 +88,13 @@ function bind(schema: z.ZodType, values: Record<string, unknown>, get: boolean, 
     }
     return result;
 }
-export function getQuery(url: URL, schema: z.ZodType, observable = false, localized = false, stream = false): { input: unknown; options: QueryOptions } {
+/** `ignored` are lowercase caller-identity names: a request can never supply them, so they are dropped before binding. */
+export function getQuery(url: URL, schema: z.ZodType, observable = false, localized = false, stream = false,
+    ignored: readonly string[] = []): { input: unknown; options: QueryOptions } {
     const args: Record<string, unknown> = Object.create(null);
     const shape = schema instanceof z.ZodObject ? schema.shape : {};
     for (const [key, value] of url.searchParams) {
-        if (stream && key.toLowerCase() === uiLanguageHint.toLowerCase()) continue;
+        if (stream && key.toLowerCase() === uiLanguageHint.toLowerCase() || ignored.includes(key.toLowerCase())) continue;
         const existing = Object.keys(args).find(item => item.toLowerCase() === key.toLowerCase());
         if (existing) {
             const declared = Object.keys(shape).find(name => name.toLowerCase() === key.toLowerCase());
@@ -126,7 +128,8 @@ export function getQuery(url: URL, schema: z.ZodType, observable = false, locali
         paging: paging?.pageSize ? paging : undefined, sorting: sort(field, direction, 'sortDirection', localized)
     } };
 }
-export function structuredQuery(value: unknown, schema: z.ZodType, localized = false): { input: unknown; options: QueryOptions } {
+export function structuredQuery(value: unknown, schema: z.ZodType, localized = false,
+    ignored: readonly string[] = []): { input: unknown; options: QueryOptions } {
     const envelope = value == null ? {} : asObject(value);
     const pagingObject = envelope.paging == null ? undefined : asObject(envelope.paging);
     const sortingObject = envelope.sorting == null ? undefined : asObject(envelope.sorting);
@@ -134,7 +137,9 @@ export function structuredQuery(value: unknown, schema: z.ZodType, localized = f
     const page = bodyInteger(pagingObject?.page, 0);
     const paging = size > 0 ? { page, pageSize: size } : undefined;
     if (paging && paging.page < 0) throw new QueryValidationError([pagingFinding('Page number must be greater than or equal to 0', 'Page', localized)]);
-    return { input: bind(schema, envelope.arguments == null ? {} : asObject(envelope.arguments), false, localized), options: {
+    const supplied = envelope.arguments == null ? {} : asObject(envelope.arguments);
+    const wire = ignored.length ? Object.fromEntries(Object.entries(supplied).filter(([key]) => !ignored.includes(key.toLowerCase()))) : supplied;
+    return { input: bind(schema, wire, false, localized), options: {
         paging, sorting: sort(sortingObject?.field, sortingObject?.direction, 'sorting.direction', localized)
     } };
 }

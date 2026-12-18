@@ -9,6 +9,7 @@ import type { EndpointResponse } from './EndpointResponse.js';
 import { BadRequest } from './BadRequest.js';
 import { UnreadableQueryBody } from './UnreadableQueryBody.js';
 import { body } from './body.js';
+import { callerIdentityNames, callerIdentityUnavailable, refuseBeforeBinding } from '../queries/callerIdentity.js';
 import { getQuery, QueryValidationError, structuredQuery } from './queryBinding.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
@@ -36,10 +37,12 @@ async function readInput(server: ArcServer, request: Request, operation: Operati
     else if (request.method === 'GET') {
         const url = new URL(request.url);
         const stream = localized && isLanguageHandshake(request.method, url.pathname, request.headers.get('Accept') ?? '', false);
-        ({ input, options } = getQuery(url, operation.schema, isObservableOperation(operation), localized, stream));
+        ({ input, options } = getQuery(url, operation.schema, isObservableOperation(operation), localized, stream,
+            callerIdentityNames(operation.callerIdentities)));
     }
     else ({ input, options } = structuredQuery(
-        await body(request, server.options.hosting?.maxBodyBytes ?? 1024 * 1024, true), operation.schema, localized));
+        await body(request, server.options.hosting?.maxBodyBytes ?? 1024 * 1024, true), operation.schema, localized,
+        callerIdentityNames(operation.callerIdentities)));
     return { input, options, snapshotRequest };
 }
 
@@ -75,10 +78,19 @@ export async function handleOperation(server: ArcServer, bindings: RequestBindin
     context: ExecutionContext, response: EndpointResponse, logFailure: (error: unknown) => Promise<boolean>,
     serverFailure: () => Response): Promise<Response> {
     let bound: OperationInput;
+    // Refuse an unidentified caller before any query string, body or reserved key is parsed: 403, never a 400.
+    if (operation.kind === 'query' && refuseBeforeBinding(operation.callerIdentities, context, !!server.options.availability))
+        return response.send(queryResult(context, { isAuthorized: false }), 403);
     try {
         bound = await readInput(server, request, operation, hasLocalization(context));
     } catch (error) {
         if (!(error instanceof BadRequest)) throw error;
+        // Availability is decided first: let the pipeline refuse an unidentified caller after it, never as a 400.
+        if (operation.kind === 'query' && callerIdentityUnavailable(operation.callerIdentities, context))
+        {
+            const refused = await bindings.runScoped(operation, {}, context, {});
+            return response.send(refused, status(refused));
+        }
         if (error instanceof QueryValidationError) return response.send(queryResult(context, { validationResults: error.results }), 400);
         if (error instanceof UnreadableQueryBody) {
             const details = exposeExceptionDetails(server.options);

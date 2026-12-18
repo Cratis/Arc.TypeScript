@@ -18,6 +18,8 @@ import { decode, fieldsFor, schemaFor } from '../../reflection/wireSchema.js';
 import type { ModelGraphValidator } from '../../validation/ModelGraphValidator.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import { throwIfCanceled } from '../../execution/throwIfCanceled.js';
+import { assertCallerIdentity, requireCallerIdentity } from '../callerIdentity.js';
+import type { CallerIdentityBinding } from '../CallerIdentityBinding.js';
 import { releaseSnapshotStream, SnapshotStreamError } from './snapshotStreamSource.js';
 
 const argumentsOnly = (parameters: readonly Parameter[]): Extract<Parameter, { kind: 'argument' }>[] =>
@@ -29,6 +31,12 @@ function parametersFor(type: ClassType, name: string, declaration: QueryMetadata
     if (!declaration.parameters && method.length) {
         parameters = reflectedParameters(type, name, method.length).map(token => ({ kind: 'service', token }));
     }
+    for (const parameter of parameters) if (!['argument', 'service', 'options', 'callerIdentity'].includes((parameter as { kind?: string }).kind ?? ''))
+        throw new Error(`Unsupported query parameter declaration on ${type.name}.${name}`);
+    // Only the exact marker form is accepted: any extra option (optional, nullable, ...) fails registration, never open.
+    for (const parameter of parameters) if (parameter.kind === 'callerIdentity' &&
+        Object.keys(parameter).some(key => !['kind', 'name', 'part'].includes(key)))
+        throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${String(parameter.name)}: unsupported option`);
     if (method.length !== parameters.length && !(declaration.generated && method.length < parameters.length))
         throw new Error(`Unbound parameters on ${type.name}.${name}`);
     if (declaration.argumentsModel) {
@@ -41,8 +49,8 @@ function parametersFor(type: ClassType, name: string, declaration: QueryMetadata
     return parameters;
 }
 
-function inputFor(type: ClassType, name: string, parameters: readonly Parameter[]): {
-    shape: Record<string, z.ZodType>; services: ServiceIdentifier<unknown>[]
+function inputFor(type: ClassType, name: string, parameters: readonly Parameter[], tenantParameter?: string): {
+    shape: Record<string, z.ZodType>; services: ServiceIdentifier<unknown>[]; callerIdentities: CallerIdentityBinding[]
 } {
     const names = new Set<string>();
     const shape: Record<string, z.ZodType> = {};
@@ -56,7 +64,10 @@ function inputFor(type: ClassType, name: string, parameters: readonly Parameter[
             shape[parameter.name] = schemaFor(parameter.type, { optional: parameter.optional }, parameter.element);
         }
     }
-    return { shape, services };
+    const callerIdentities: CallerIdentityBinding[] = parameters.flatMap(parameter =>
+        parameter.kind === 'callerIdentity' ? [{ name: parameter.name, part: parameter.part }] : []);
+    assertCallerIdentity(`${type.name}.${name}`, callerIdentities, Object.keys(shape), tenantParameter);
+    return { shape, services, callerIdentities };
 }
 
 async function validateInput(parameters: readonly Parameter[], declaration: QueryMetadata, graph: ModelGraphValidator,
@@ -78,7 +89,7 @@ async function validateInput(parameters: readonly Parameter[], declaration: Quer
 }
 
 function compileQuery(type: ClassType, namespace: string, name: string, declaration: QueryMetadata,
-    graph?: ModelGraphValidator): CompiledQuery {
+    graph?: ModelGraphValidator, tenantParameter?: string): CompiledQuery {
     const metadata = ownMetadata(type);
     const method: unknown = Reflect.get(type, name);
     if (typeof method !== 'function') throw new Error(`Query ${type.name}.${name} requires a static method`);
@@ -87,7 +98,7 @@ function compileQuery(type: ClassType, namespace: string, name: string, declarat
         throw new Error(`Query ${type.name}.${name} observable declaration does not match its generated return metadata`);
     if (declaration.result?.cardinality === 'paged' && declaration.observable)
         throw new Error(`Query ${type.name}.${name} cannot return an observable page`);
-    const { shape, services } = inputFor(type, name, parameters);
+    const { shape, services, callerIdentities } = inputFor(type, name, parameters, tenantParameter);
     const methodAuthorization = metadata.methodAuthorization?.get(name);
     const authorization = methodAuthorization ?? metadata.authorization;
     if (authorization?.anonymous && (authorization.authenticated || authorization.roles?.length))
@@ -96,6 +107,7 @@ function compileQuery(type: ClassType, namespace: string, name: string, declarat
         const values = input as Record<string, unknown>;
         const scope = currentServices();
         const arguments_ = await Promise.all(parameters.map(async parameter => {
+            if (parameter.kind === 'callerIdentity') return requireCallerIdentity(parameter, context);
             const value = parameter.kind === 'service' ?
                 parameter.optional && !scope.registry.hasRegistration(parameter.token) ? null : await scope.resolve(parameter.token) :
                 parameter.kind === 'options' ? options : decode(parameter.type, values[parameter.name], parameter.element);
@@ -110,7 +122,7 @@ function compileQuery(type: ClassType, namespace: string, name: string, declarat
         routeNamespace: metadata.namespace ?? namespace,
         path: metadata.methodRoutes?.get(name) ?? metadata.path,
         summary: metadata.methodSummaries?.get(name), generatedReturn: declaration.result,
-        authorization, availability: metadata.availability, schema: z.object(shape), wireOutput: true, wireType: type,
+        authorization, availability: metadata.availability, callerIdentities: callerIdentities.length ? callerIdentities : undefined, schema: z.object(shape), wireOutput: true, wireType: type,
         wireInputSchema: z.toJSONSchema(z.object(shape), { io: 'input' }), handlerDependencies: services,
         validate: graph ? (input: unknown, context: { signal: AbortSignal; correlationId: string }) =>
             validateInput(parameters, declaration, graph, input, context) : undefined
@@ -141,8 +153,9 @@ function compileQuery(type: ClassType, namespace: string, name: string, declarat
 }
 
 /** Compile static read-model queries onto Arc's query pipelines. */
-export function compileQueries(type: ClassType, namespace: string, graph?: ModelGraphValidator): CompiledQuery[] {
+export function compileQueries(type: ClassType, namespace: string, graph?: ModelGraphValidator,
+    tenantParameter?: string): CompiledQuery[] {
     const metadata = ownMetadata(type);
     if (!metadata.readModel) throw new Error(`Not an Arc read model: ${type.name}`);
-    return [...metadata.queryMethods ?? []].map(([name, declaration]) => compileQuery(type, namespace, name, declaration, graph));
+    return [...metadata.queryMethods ?? []].map(([name, declaration]) => compileQuery(type, namespace, name, declaration, graph, tenantParameter));
 }

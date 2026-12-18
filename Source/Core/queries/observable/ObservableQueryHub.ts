@@ -14,6 +14,8 @@ import { body } from '../../http/body.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import type { NativeRequestTransport } from '../../http/NativeRequestTransport.js';
 import type { InitialSseSubscription } from './InitialSseSubscription.js';
+import { guardedHubOperation } from './guardedHubOperation.js';
+import { callerIdentityNames, callerIdentityUnavailable } from '../callerIdentity.js';
 import { readInitialSseSubscription } from './readInitialSseSubscription.js';
 import { initialSseOriginAllowed } from './initialSseOriginAllowed.js';
 import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
@@ -142,7 +144,11 @@ export class ObservableQueryHub {
         try {
             if (!await initialSseOriginAllowed(request, transport, options.allowedOrigins))
                 return new Response(null, { status: 403 });
-            const initial = readInitialSseSubscription(searchParams.getAll('subscribe'));
+            const initial = readInitialSseSubscription(searchParams.getAll('subscribe'),
+                payload => {
+                    const guarded = guardedHubOperation(this.server, payload);
+                    return guarded ? callerIdentityNames(guarded.callerIdentities) : undefined;
+                });
             if (typeof initial === 'number') return new Response(null, { status: initial });
             if (this.stopping) return this.closedSse();
             return this.openSse(request, await resolveNative(), initial);
@@ -162,6 +168,12 @@ export class ObservableQueryHub {
             const identity = await resolveConnectionContext(this.server, request, native);
             if (initial && this.stopping) return this.closedSse();
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
+            if (initial?.unvalidated) {
+                // The payload was malformed: only an unidentified caller may be answered as unauthorized instead of 400.
+                const guarded = guardedHubOperation(this.server, initial.request);
+                if (!guarded || !callerIdentityUnavailable(guarded.callerIdentities, identity.context))
+                    return new Response(null, { status: 400 });
+            }
             if (!this.canAdmit(identity.context))
                 return new Response(null, { status: 503, headers: { 'retry-after': '1' } });
             const output = new SseHubTransport(this.server.observableLimits);
@@ -238,7 +250,8 @@ export class ObservableQueryHub {
             if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BadRequest();
             const raw = payload as Record<string, unknown>;
             if (typeof raw.connectionId !== 'string' || typeof raw.queryId !== 'string') throw new BadRequest();
-            if (path === subscribePath) parseHubRequest(raw.request);
+            // A query that reads the caller's identity validates its payload only for an identified caller.
+            if (path === subscribePath && !guardedHubOperation(this.server, raw.request)) parseHubRequest(raw.request);
             const connection = this.#connections.get(raw.connectionId);
             const identity = await resolveConnectionContext(this.server, request, native);
             if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||

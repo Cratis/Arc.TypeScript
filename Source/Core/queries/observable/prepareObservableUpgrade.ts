@@ -9,6 +9,7 @@ import { correlation } from '../../execution/correlation.js';
 import { TenantRequestError } from '../../tenancy/TenantRequestError.js';
 import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import { RehearsalMismatch } from '../../rehearsals/RehearsalMismatch.js';
+import { callerIdentityNames, callerIdentityUnavailable, refuseBeforeBinding } from '../callerIdentity.js';
 import { isObservableOperation } from './ObservableOperation.js';
 import { originAllowed } from './originAllowed.js';
 import { resolveConnectionContext } from './resolveConnectionContext.js';
@@ -33,8 +34,14 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
         if (path === '/.cratis/queries/ws' && !server.canAdmitObservableHubConnection(resolved.context))
             return { status: 503 };
         if (operation && isObservableOperation(operation)) {
+            // An unidentified caller is refused before the query string is parsed: 403, never a 400.
+            if (refuseBeforeBinding(operation.callerIdentities, resolved.context, !!server.options.availability)) return { status: 403 };
             const localized = hasLocalization(resolved.context);
-            getQuery(new URL(request.url), operation.schema, true, localized, localized);
+            try { getQuery(new URL(request.url), operation.schema, true, localized, localized, callerIdentityNames(operation.callerIdentities)); }
+            catch (error) {
+                // With availability configured the pipeline refuses an unidentified caller after the availability decision.
+                if (!(error instanceof BadRequest) || !callerIdentityUnavailable(operation.callerIdentities, resolved.context)) throw error;
+            }
         }
         // Shutdown may have started while origin, authentication or tenancy were awaited.
         if (server.coordinatedShutdownStarted) return { status: 503 };

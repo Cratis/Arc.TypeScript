@@ -3,5 +3,6 @@
 import type { ParameterArgument } from './ParameterArgument.js';
 import type { ParameterService } from './ParameterService.js';
 import type { ParameterOptions } from './ParameterOptions.js';
-/** Query parameter declaration: a wire argument or an injected service. */
-export type Parameter = ParameterArgument | ParameterService | ParameterOptions;
+import type { ParameterCallerIdentity } from './ParameterCallerIdentity.js';
+/** Query parameter declaration: a wire argument, an injected service or a caller-identity value. */
+export type Parameter = ParameterArgument | ParameterService | ParameterOptions | ParameterCallerIdentity;

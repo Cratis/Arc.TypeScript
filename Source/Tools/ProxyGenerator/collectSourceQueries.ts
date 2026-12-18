@@ -26,6 +26,10 @@ function boundParameters(member: ts.MethodDeclaration, explicit: readonly ts.Exp
         const binding = explicit.find(item => ts.isCallExpression(item) &&
             isPackageSymbol(checker, item.expression, 'argument', '@cratis/arc.core') && item.arguments[0] &&
             ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName);
+        // A caller-identity parameter is filled by Arc from the principal: it is never a wire argument or part of the proxy.
+        if (!binding && explicit.some(item => ts.isCallExpression(item) &&
+            isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core') && item.arguments[0] &&
+            ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName)) continue;
         if (!binding) {
             const serviceBinding = explicit.some(item => {
                 if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'service', '@cratis/arc.core') ||

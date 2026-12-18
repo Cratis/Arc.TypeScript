@@ -1,0 +1,18 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { resolve } from 'node:path';
+import { analyzeSource } from '../analyzeSource.js';
+import { renderSource } from '../renderSource.js';
+
+const root = resolve(import.meta.dirname, 'given/identity_project');
+
+describe('when analyzing a query with a caller identity parameter', () => {
+    let files: ReturnType<typeof renderSource>;
+    beforeEach(() => { files = renderSource(analyzeSource(resolve(root, 'tsconfig.json'), resolve(root, 'artifacts'), '', true)); });
+    it('should generate the proxy for the ordinary argument', () => {
+        files.get('Orders/Current.ts')!.should.include('filter');
+    });
+    it('should not put the caller identity on the proxy or its metadata', () => {
+        [...files.values()].join('\n').should.not.include('userId');
+    });
+});

@@ -18,6 +18,7 @@ import { authorizationRequirements, validateAuthorization } from '../authorizati
 import { InvalidAuthorizationConfiguration } from '../authorization/InvalidAuthorizationConfiguration.js';
 import type { AvailabilityService } from '../availability/AvailabilityService.js';
 import type { AvailableParts } from '../availability/AvailabilitySource.js';
+import { withoutCallerIdentity, assertCallerIdentity } from '../queries/callerIdentity.js';
 import { AvailabilityFailure } from '../availability/engine.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
@@ -59,7 +60,7 @@ function gated(operation: Operation, service: () => AvailabilityService | undefi
         const part = availability?.partOf(operation);
         if (!availability || !part) return undefined;
         try {
-            const decision = await availability.decide(context, part, input);
+            const decision = await availability.decide(context, part, withoutCallerIdentity(input, operation.callerIdentities));
             if (decision.isAvailable) return undefined;
             return operation.kind === 'command'
                 ? commandResult(context, { isAuthorized: false, authorizationFailureReason: decision.reason })
@@ -96,6 +97,8 @@ export function createRouteTable(options: ArcOptions, discoveryAccess: Discovery
             if (options.observableQueries?.includes(item as NonNullable<ArcOptions['observableQueries']>[number]) &&
                 authorizationRequirements(item.authorization).some(requirement => requirement.schemes?.length))
                 throw new InvalidAuthorizationConfiguration(`Authentication schemes on observable query '${item.name}' require per-subscription authentication, which the hub does not support.`);
+            assertCallerIdentity(item.name, item.callerIdentities,
+                item.schema instanceof z.ZodObject ? Object.keys(item.schema.shape) : [], options.tenancy?.queryParameter ?? 'tenantId');
             if (item.schema instanceof z.ZodObject) {
                 const folded = Object.keys(item.schema.shape).map(key => key.toLowerCase());
                 if (new Set(folded).size !== folded.length) throw new Error(`Ambiguous Arc argument names: ${item.name}`);

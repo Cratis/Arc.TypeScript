@@ -3,6 +3,7 @@
 import type { ArcServer } from '../../ArcServer.js';
 import { BadRequest } from '../../http/BadRequest.js';
 import { hasLocalization } from '../../localization/uiLanguage.js';
+import { callerIdentityNames, callerIdentityUnavailable, refuseBeforeBinding } from '../callerIdentity.js';
 import { getQuery, QueryValidationError } from '../../http/queryBinding.js';
 import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
@@ -34,13 +35,21 @@ export async function directWebSocket(server: ArcServer, request: Request, trans
             await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) });
             return;
         }
+        if (refuseBeforeBinding(operation.callerIdentities, context, !!server.options.availability)) {
+            await transport.send({ type: 'Data', data: queryResult(context, { isAuthorized: false }) });
+            return;
+        }
         let input: unknown;
         let options;
-        try { ({ input, options } = getQuery(new URL(request.url), operation.schema, true, hasLocalization(context), hasLocalization(context))); }
+        try { ({ input, options } = getQuery(new URL(request.url), operation.schema, true, hasLocalization(context), hasLocalization(context),
+            callerIdentityNames(operation.callerIdentities))); }
         catch (error) {
             if (!(error instanceof BadRequest)) throw error;
-            await transport.send({ type: 'Data', data: queryResult(context, { validationResults: hasLocalization(context) && error instanceof QueryValidationError ? error.results : malformed(context, 'Arc.ArgumentType') }) });
-            return;
+            if (callerIdentityUnavailable(operation.callerIdentities, context)) { input = {}; options = {}; }
+            else {
+                await transport.send({ type: 'Data', data: queryResult(context, { validationResults: hasLocalization(context) && error instanceof QueryValidationError ? error.results : malformed(context, 'Arc.ArgumentType') }) });
+                return;
+            }
         }
         const name = operation.fullyQualifiedName;
         const session = await server.openObservableQuery(name, input, context, options);

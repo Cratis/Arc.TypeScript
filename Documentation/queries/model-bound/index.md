@@ -47,13 +47,14 @@ Any other static method on the class is an ordinary helper and gets no route. Th
 
 ## Bind every parameter
 
-Each parameter is one of three kinds:
+Each parameter is one of four kinds:
 
 | Descriptor | Binds |
 | --- | --- |
 | `argument(name, Type, options?)` | A named argument from the query string or `QUERY` body; see [Query arguments](query-arguments.md) |
 | `service(Token)` | A service from the execution scope; see [Dependency injection](../../dependency-injection.md) |
 | `queryOptions()` | The request's paging and sorting; see [Paging and sorting](paging.md) |
+| `callerIdentity(name, 'id' \| 'userName')` | The authenticated caller's identity; see [Caller identity](#caller-identity) |
 
 Standard decorators cannot see parameter types, so Arc needs to learn them somewhere:
 
@@ -63,6 +64,21 @@ Standard decorators cannot see parameter types, so Arc needs to learn them somew
 A mismatch fails early. TypeScript error TS1241 on a `@query(...)` usually means the descriptors do not match the parameters, and a parameter nobody describes fails at `build()` with `Unbound parameters`. See [Troubleshooting](../../troubleshooting.md#ts1241-unable-to-resolve-signature-of-method-decorator).
 
 Services resolve from a fresh scope per request, or per subscription for an observable query. A scoped service is never shared between two callers.
+
+## Caller identity
+
+`callerIdentity('userId', 'id')` and `callerIdentity('userName', 'userName')` fill a `string` parameter from the authenticated principal, so a query can scope itself to the caller without trusting the request:
+
+```typescript
+@query(argument('filter', String, { optional: true }), callerIdentity('ownerId', 'id'))
+static mine(filter: string | undefined, ownerId: string): Task[] { /* ... */ }
+```
+
+- `id` is the `sub` claim, never `principal.id`. `userName` is `preferred_username`, otherwise the principal name. Values are trimmed, and a blank value counts as missing.
+- A caller-identity parameter is not a wire argument: it is absent from proxies, generated metadata, the client manifest and OpenAPI. A request value under the same name, in any casing, is dropped before filters and policies run.
+- An unauthenticated caller, or one without the requested identity, is refused with 403 and `isAuthorized: false` before paging, sorting, the query string or body are parsed, so malformed input from an anonymous caller is 403, never 400. The query is not invoked. Availability is still decided first, as in .NET.
+- The same rules apply to snapshot GET and `QUERY`, wait-for-first-result, direct SSE, the SSE hub (POST subscribe and the single-request GET subscribe) and the WebSocket hub. On the hub the refusal is an `Unauthorized` frame, or 401 on the POST subscribe.
+- Registration fails, naming the parameter, for an empty or invalid name, a repeated declaration, any extra option, or a name that matches (case-insensitively) an ordinary argument or a request key Arc reads: `page`, `pageSize`, `sortBy`, `sortDirection`, `waitForFirstResult`, `waitForFirstResultTimeout`, the tenant parameter, `rehearsal`, `expectedRehearsal` and the culture keys.
 
 ## Return what the caller should see
 
