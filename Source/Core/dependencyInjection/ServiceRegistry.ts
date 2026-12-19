@@ -224,15 +224,10 @@ export class ServiceRegistry {
     get inShutdownParticipant(): boolean {
         return this.#activeParticipant.getStore()?.state === ServiceExecutionState.Running;
     }
-    #isParticipantRunning(): boolean {
-        return this.#activeParticipant.getStore()?.state === ServiceExecutionState.Running;
-    }
-    #hasLivingOwnedWork(): boolean {
-        return this.hasLivingExecution() || hasLivingServiceResolution(this) || hasLivingServiceDisposal(this);
-    }
     /** @internal Reject self-joins before a server begins or joins its own teardown. */
     assertCanDispose(): void {
-        if (this.#hasLivingOwnedWork() || this.#isParticipantRunning())
+        if (this.hasLivingExecution() || hasLivingServiceResolution(this) || hasLivingServiceDisposal(this) ||
+            this.#activeParticipant.getStore()?.state === ServiceExecutionState.Running)
             throw new ServiceDependencyError('Cannot await service registry disposal from owned work');
     }
     dispose(): Promise<void> {
