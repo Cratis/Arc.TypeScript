@@ -9,8 +9,7 @@ A frontend or tool that shows identity details from another language cannot impo
 | --- | --- |
 | A provider with `detailsType` | JSON Schema derived from the class's `@field` declarations |
 | A provider with a Zod `schema` | That schema converted to JSON Schema |
-| No provider, legacy `identityDetailsSchema` option | That object, unchanged |
-| Neither | `{}` |
+| No provider | `{}` |
 
 For a `detailsType` with one `@field(String) greeting` field:
 
@@ -18,7 +17,7 @@ For a `detailsType` with one `@field(String) greeting` field:
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}
 ```
 
-The endpoint follows the shared [discovery access policy](index.md#production-access): anonymous in Development, authenticated elsewhere by default. It describes the shape only, never a user's data. The legacy `identityDetailsSchema` option cannot be combined with `identityDetails`.
+The endpoint follows the shared [discovery access policy](index.md#production-access): anonymous in Development, authenticated elsewhere by default. It describes the shape only, never a user's data.
 
 ## Related
 
