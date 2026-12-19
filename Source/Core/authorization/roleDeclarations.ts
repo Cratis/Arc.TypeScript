@@ -7,6 +7,7 @@ const inventory = new Map<string, RoleDeclaration[]>();
 const defined = new Map<string, RoleDeclaration[]>();
 const declarationsByRequirement = new WeakMap<Authorization, readonly RoleDeclaration[]>();
 const namesByRequirement = new WeakMap<Authorization, readonly string[]>();
+const carriedReferences = new WeakMap<RoleDeclaration, readonly RoleReference[]>();
 
 function nameOf(reference: RoleReference): string {
     if (typeof reference === 'string') return reference;
@@ -24,7 +25,11 @@ function normalized(name: string, description: string | undefined, carries: read
     const names = [...new Set((carries ?? []).map(nameOf))].sort();
     if (names.some(carried => !carried.trim())) throw new Error(`The role '${name}' carries a role with a blank name`);
     if (names.includes(name)) throw new Error(`The role '${name}' carries itself`);
-    return Object.freeze({ name, description: description ?? '', carries: Object.freeze(names), operatorOnly: operatorOnly ?? false, systemOwner: systemOwner ?? false });
+    const declaration: RoleDeclaration = Object.freeze({ name, description: description ?? '', carries: Object.freeze(names), operatorOnly: operatorOnly ?? false, systemOwner: systemOwner ?? false });
+    // Carried classes and declarations say more than their names; keep them so the manifest can list what they declare.
+    const typed = (carries ?? []).filter(carried => typeof carried !== 'string');
+    if (typed.length) carriedReferences.set(declaration, typed);
+    return declaration;
 }
 
 /**
@@ -109,12 +114,17 @@ export function roleDeclarationsFor(requirement: Authorization): readonly RoleDe
     return declarationsByRequirement.get(requirement) ?? [];
 }
 
-/** Add a role to this manifest, rejecting conflicting declarations in the same application. */
+/** Add a role, and the roles it carries as classes or declarations, to this manifest, rejecting conflicting declarations in the same application. */
 export function registerManifestRole(declarations: Map<string, RoleDeclaration>, declaration: RoleDeclaration): void {
     const existing = declarations.get(declaration.name);
     if (existing && !same(existing, declaration))
         throw new Error(`The role '${declaration.name}' is declared more than once with different descriptions, carried roles, operator restriction or system owner marker`);
     declarations.set(declaration.name, existing ?? declaration);
+    // A carried role the manifest already holds equally is not walked again, so roles that carry each other end.
+    for (const carried of (carriedReferences.get(declaration) ?? []).map(declarationOf)) {
+        const listed = declarations.get(carried.name);
+        if (!listed || !same(listed, carried)) registerManifestRole(declarations, carried);
+    }
 }
 
 /**
