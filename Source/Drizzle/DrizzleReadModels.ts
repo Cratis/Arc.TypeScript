@@ -33,6 +33,9 @@ type ReadDatabase = {
     $count(table: Table | Subquery, filter: DrizzleFilter): PromiseLike<number> | number;
 };
 
+const isInvalidPage = (page: number, pageSize: number): boolean =>
+    !Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1 || !Number.isSafeInteger(page * pageSize);
+
 /**
  * Tenant-bound read API; this handle exposes no writer, but does not enforce database permissions. Work in a rehearsal, or in
  * an overlay entered with `enterReadModelOverlay` such as a branch's, reads the rehearsal's or branch's rows on top of
@@ -108,8 +111,7 @@ export class DrizzleReadModels<T extends object> {
 
     private validatePage(options: QueryOptions): { page: number; pageSize: number } {
         const { page, pageSize } = options.paging ?? { page: 0, pageSize: this.maxPageSize };
-        if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
-            !Number.isSafeInteger(page * pageSize)) throw new RangeError('Invalid Drizzle page');
+        if (isInvalidPage(page, pageSize)) throw new RangeError('Invalid Drizzle page');
         if (pageSize > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize);
         this.order(options.sorting);
         return { page, pageSize };
