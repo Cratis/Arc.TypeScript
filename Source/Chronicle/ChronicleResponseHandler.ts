@@ -57,7 +57,7 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
         const unit = ChronicleUnitOfWork.active();
         if (unit) {
             unit.stage(store, context, entries, options, schedules);
-            stageAggregate(value, entries.length);
+            stageAggregate(value, entries);
             return;
         }
         // Schedules commit in the events' own transaction, so they are sent with the events in one append.
@@ -66,7 +66,7 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
         const outcome = commitOutcome(written, results, entries.length);
         if (!outcome) {
             acknowledgeCommandCommit(context);
-            stageAggregate(value, entries.length);
+            stageAggregate(value, entries);
             await waitForProjectionCompletion(results, this.runtime.options.completionTimeoutMs, context.signal);
         }
         return outcome;
@@ -110,8 +110,8 @@ function commitOutcome(written: Parameters<typeof checkScheduledResults>[0] | un
     return written ? checkScheduledResults(written, count) : checkResults(results, count);
 }
 
-function stageAggregate(value: unknown, count: number): void {
-    if (value instanceof AggregateRootCommitResult) value.aggregate.stage(count);
+function stageAggregate(value: unknown, entries: readonly unknown[]): void {
+    if (value instanceof AggregateRootCommitResult) value.aggregate.stage(entries.length);
 }
 
 function isCommitOrEventBatch(value: unknown): boolean {
