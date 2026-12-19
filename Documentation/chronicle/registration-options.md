@@ -79,7 +79,7 @@ A projected read model is stored in a container, which is a MongoDB collection b
 - **Without `withMongoDB`.** Arc adds no policy, and the SDK default, the identifier, applies.
 - **With a caller-owned `client`.** Arc never changes the client, so it sets no policy, and `withChronicle` throws if you also pass `readModelNamingPolicy`. Set the policy in the `ChronicleOptions` you create the client with.
 
-The option needs `@cratis/chronicle` 6.29.0 or later; `@cratis/arc.chronicle` itself needs 6.83.0 or later.
+The option needs `@cratis/chronicle` 6.29.0 or later; `@cratis/arc.chronicle` itself needs 6.86.0 or later.
 
 ## Related
 

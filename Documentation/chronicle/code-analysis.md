@@ -9,6 +9,7 @@ Configure the plugin as described in [Code analysis](../code-analysis/index.md).
 Both presets enable `arcchr0003`, `arcchr0007`, and `arcchr0009`.
 `arcchr0006` and `arcchr0010` need type information and are enabled by `recommended-type-checked`.
 ESLint reports enabled rules as errors, including analogs of .NET warnings.
+`arcchr0041` is the exception: `recommended-type-checked` enables it as a warning.
 
 ## ARCCHR mapping
 
