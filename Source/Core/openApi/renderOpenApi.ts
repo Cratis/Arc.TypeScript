@@ -38,12 +38,19 @@ function selectSecurity(options: ArcOptions, bearer: BearerSchemes, explicit: st
     return options.authentication?.some(isJwtBearer) ? [bearer.defaultBearer] : [];
 }
 
-function queryParameters(operation: Operation, observable: boolean): unknown[] {
+interface ParameterSource { inputs: [string, unknown][]; reserved: Set<string>; paging: boolean }
+
+function parameterSource(operation: Operation): ParameterSource {
     const inputs = Object.entries(operation.inputSchema.properties as Record<string, unknown> ?? {});
     const reserved = new Set(inputs.map(([name]) => name.toLowerCase()));
     const cardinality = operation.generatedReturn?.cardinality;
     // Advertise paging only for declared arrays and queryPage results; unknown returns cannot be inferred safely.
     const paging = cardinality === 'many' || cardinality === 'paged';
+    return { inputs, reserved, paging };
+}
+
+function queryParameters(operation: Operation, observable: boolean, source: ParameterSource): unknown[] {
+    const { inputs, reserved, paging } = source;
     return [
         ...inputs.map(([name, schema]) =>
             ({ name, in: 'query', required: (operation.inputSchema.required as string[] ?? []).includes(name), schema })),
@@ -69,15 +76,18 @@ function observableResponses(operation: Operation): Record<string, unknown> {
     };
 }
 
-function operationResponses(operation: Operation, observable: boolean, canAuthenticate: boolean): Record<string, unknown> {
-    const response = { description: observable ? 'Snapshot or direct SSE stream' : 'Result', content: {
+function successResponse(operation: Operation, observable: boolean): unknown {
+    return { description: observable ? 'Snapshot or direct SSE stream' : 'Result', content: {
         ...jsonContent(resultSchema(operation)),
         ...(observable ? { 'text/event-stream': { schema: { type: 'string' } } } : {})
     } };
+}
+
+function operationResponses(operation: Operation, observable: boolean, response: unknown, unauthenticated: object): Record<string, unknown> {
     return { '200': response,
         ...(observable ? observableResponses(operation) : {}),
         '400': errorResponse('Invalid request', operation),
-        ...(canAuthenticate ? { '401': errorResponse('Unauthenticated', operation) } : {}),
+        ...unauthenticated,
         '403': errorResponse('Not authorized', operation),
         '500': errorResponse('Server error', operation) };
 }
@@ -86,12 +96,12 @@ const validateDescriptions: Record<string, string> = {
     '200': 'Result', '400': 'Invalid request', '401': 'Unauthenticated', '403': 'Not authorized'
 };
 
-interface SharedParts { tags: string[]; securityRequirements: object; requestBody: object; canAuthenticate: boolean }
+interface ValidateParts { operationId: string; tags: string[]; securityRequirements: object; requestBody: object; canAuthenticate: boolean }
 
-function validateOperation(operation: Operation, shared: SharedParts): unknown {
-    const { tags, securityRequirements, requestBody, canAuthenticate } = shared;
+function validateOperation(operation: Operation, parts: ValidateParts): unknown {
+    const { operationId, tags, securityRequirements, requestBody, canAuthenticate } = parts;
     return {
-        operationId: `${operation.fullyQualifiedName}:validate`, tags,
+        operationId: `${operationId}:validate`, tags,
         summary: `Validate ${operation.name} without executing it`,
         ...securityRequirements, requestBody,
         responses: Object.fromEntries(['200', '400', ...(canAuthenticate ? ['401'] : []), '403', '500'].map(code => [code, {
@@ -101,34 +111,34 @@ function validateOperation(operation: Operation, shared: SharedParts): unknown {
     };
 }
 
-function sharedParts(operation: Operation, options: ArcOptions, bearer: BearerSchemes): SharedParts {
+function renderOperation(paths: Paths, operation: Operation, options: ArcOptions, bearer: BearerSchemes): void {
+    const observable = isObservableOperation(operation);
+    const method = operation.kind === 'command' ? 'post' : 'get';
     const requirements = authorizationRequirements(operation.authorization);
     const explicit = [...new Set(requirements.flatMap(requirement => requirement.schemes ?? []))];
     const protectedRoute = isProtectedRoute(requirements);
     const security = selectSecurity(options, bearer, explicit, protectedRoute);
+    const response = successResponse(operation, observable);
+    const source = parameterSource(operation);
+    const parameters = operation.kind === 'query' ? queryParameters(operation, observable, source) : undefined;
+    const operationId = operation.fullyQualifiedName;
+    paths[operation.route] ??= {};
     const tags = [operation.routeNamespace ?? operation.namespace ?? operation.name];
     const securityRequirements = security.length ? { security: security.map(name => ({ [name]: [] })) } : {};
     // Named handlers only run on routes that select them; default handlers run even on anonymous routes;
     // a host-supplied native principal can only produce 401 on protected routes.
     const canAuthenticate = !!(options.authentication?.length || explicit.length || (options.nativePrincipal && protectedRoute));
+    const unauthenticated = canAuthenticate ? { '401': errorResponse('Unauthenticated', operation) } : {};
     const requestBody = { required: true, content: jsonContent(operation.inputSchema) };
-    return { tags, securityRequirements, requestBody, canAuthenticate };
-}
-
-function renderOperation(paths: Paths, operation: Operation, options: ArcOptions, bearer: BearerSchemes): void {
-    const observable = isObservableOperation(operation);
-    const isCommand = operation.kind === 'command';
-    const shared = sharedParts(operation, options, bearer);
-    const parameters = isCommand ? undefined : queryParameters(operation, observable);
-    paths[operation.route] ??= {};
-    paths[operation.route]![isCommand ? 'post' : 'get'] = {
-        operationId: operation.fullyQualifiedName, tags: shared.tags,
+    paths[operation.route]![method] = {
+        operationId, tags,
         summary: operation.summary ?? '',
-        ...shared.securityRequirements,
-        ...(isCommand ? { requestBody: shared.requestBody } : { parameters }),
-        responses: operationResponses(operation, observable, shared.canAuthenticate)
+        ...securityRequirements,
+        ...(operation.kind === 'command' ? { requestBody } : { parameters }),
+        responses: operationResponses(operation, observable, response, unauthenticated)
     };
-    if (isCommand) (paths[operation.route + '/validate'] ??= {}).post = validateOperation(operation, shared);
+    if (operation.kind === 'command')
+        (paths[operation.route + '/validate'] ??= {}).post = validateOperation(operation, { operationId, tags, securityRequirements, requestBody, canAuthenticate });
 }
 
 /** Render the GET representation of Arc routes. The QUERY method has no OpenAPI path-item equivalent. */
