@@ -35,8 +35,8 @@ async function resolveRuntime(server: ArcServer): Promise<ChronicleRuntime> {
 
 /** What the registration callbacks share: the built server and its lazily resolved runtime. */
 interface ChronicleState {
-    server?: ArcServer;
-    runtime?: Promise<ChronicleRuntime>;
+    server: ArcServer | undefined;
+    runtime: Promise<ChronicleRuntime> | undefined;
 }
 
 const runtimeOf = (state: ChronicleState, built: ArcServer): Promise<ChronicleRuntime> => state.runtime ??= resolveRuntime(built);
@@ -198,7 +198,7 @@ export function withChronicle(builder: ArcApplicationBuilder, options: Partial<C
     const registration = resolveRegistration(builder, options);
     const artifacts = new ChronicleArtifacts();
     for (const type of auditEventTypes) artifacts.register(type);
-    const state: ChronicleState = {};
+    const state: ChronicleState = { server: undefined, runtime: undefined };
     addRehearsalObserver(builder, state);
     addAuditDecorator(builder, state);
     const activator = resolveActivator(registration, state);
