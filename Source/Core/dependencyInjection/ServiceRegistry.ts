@@ -147,7 +147,7 @@ export class ServiceRegistry {
         void task.then(release, release);
         return task;
     }
-    private isForeignOwner(owner: ServiceScope | null | undefined, scope: ServiceScope): boolean {
+    #isForeignOwner(owner: ServiceScope | null | undefined, scope: ServiceScope): boolean {
         return !!owner && owner !== scope && owner !== this.#singletons;
     }
     /** Caller instances and previously owned objects cannot become owned by an alias factory. */
@@ -156,7 +156,7 @@ export class ServiceRegistry {
         const object = value as object;
         if (this.#owners.has(object)) {
             const owner = this.#owners.get(object);
-            if (this.isForeignOwner(owner, scope))
+            if (this.#isForeignOwner(owner, scope))
                 throw new ServiceDependencyError(`Conflicting service ownership: ${token.name}`);
             return false;
         }
@@ -224,12 +224,15 @@ export class ServiceRegistry {
     get inShutdownParticipant(): boolean {
         return this.#activeParticipant.getStore()?.state === ServiceExecutionState.Running;
     }
-    private hasLivingOwnedWork(): boolean {
+    #isParticipantRunning(): boolean {
+        return this.#activeParticipant.getStore()?.state === ServiceExecutionState.Running;
+    }
+    #hasLivingOwnedWork(): boolean {
         return this.hasLivingExecution() || hasLivingServiceResolution(this) || hasLivingServiceDisposal(this);
     }
     /** @internal Reject self-joins before a server begins or joins its own teardown. */
     assertCanDispose(): void {
-        if (this.hasLivingOwnedWork() || this.inShutdownParticipant)
+        if (this.#hasLivingOwnedWork() || this.#isParticipantRunning())
             throw new ServiceDependencyError('Cannot await service registry disposal from owned work');
     }
     dispose(): Promise<void> {
