@@ -74,7 +74,7 @@ Services resolve from a fresh scope per request, or per subscription for an obse
 static mine(filter: string | undefined, ownerId: string): Task[] { /* ... */ }
 ```
 
-- `id` is the `sub` claim, never `principal.id`. `userName` is `preferred_username`, otherwise the principal name. Values are trimmed, and a blank value counts as missing.
+- `id` is the `sub` claim, never `principal.id`. `userName` is `preferred_username`, otherwise the principal name. The value is injected exactly as the principal carries it; whitespace only decides whether it is blank, and a blank value counts as missing.
 - A caller-identity parameter is not a wire argument: it is absent from proxies, generated metadata, the client manifest and OpenAPI. A request value under the same name, in any casing, is dropped before filters and policies run.
 - An unauthenticated caller, or one without the requested identity, is refused with 403 and `isAuthorized: false` before paging, sorting, the query string or body are parsed, so malformed input from an anonymous caller is 403, never 400. The query is not invoked. The refusal comes before availability, tenant resolution and rehearsal checks, on every transport including a direct `performQuery`.
 - The same rules apply to snapshot GET and `QUERY`, wait-for-first-result, direct SSE, the SSE hub (POST subscribe and the single-request GET subscribe) and the WebSocket hub. On the hub the refusal is an `Unauthorized` frame, or 401 on the POST subscribe.
