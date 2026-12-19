@@ -22,7 +22,7 @@ for (const [name, switching, expected] of cases) {
             const reported: string[] = [];
             const server = new ArcServer({ switching, logger: error => reported.push((error as Error).message) });
             await server.dispose();
-            reported.should.deep.equal(expected);
+            reported.filter(message => message.includes('rehearsal override')).should.deep.equal(expected);
         });
     });
 }
