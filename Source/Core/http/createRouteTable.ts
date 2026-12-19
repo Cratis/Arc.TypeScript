@@ -24,16 +24,19 @@ import { queryResult } from '../queries/createQueryResult.js';
 import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
 import { Switching } from '../switching/Switching.js';
 
+const kebab = (value: string): string => value.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2').replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
+
+function explicitRoute(path: string): string {
+    if (!/^\/(?!\/)[a-zA-Z0-9/_-]+\/?$/.test(path) || path.includes('..')) throw new Error('Unsafe Arc path');
+    return path.replace(/\/$/, '') || '/';
+}
+
 /** Resolve the HTTP path shared by model-bound operations and generated clients; explicit paths take precedence. */
 export function routeFor(operation: { namespace?: string; routeNamespace?: string; name: string; path?: string }, prefix: string, skip: number, includeName: boolean): string {
     const location = operation.routeNamespace ?? operation.namespace;
     const segments = location ? location.split('.') : [];
     for (const segment of [...segments, operation.name]) if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(segment)) throw new Error('Unsafe Arc name');
-    if (operation.path) {
-        if (!/^\/(?!\/)[a-zA-Z0-9/_-]+\/?$/.test(operation.path) || operation.path.includes('..')) throw new Error('Unsafe Arc path');
-        return operation.path.replace(/\/$/, '') || '/';
-    }
-    const kebab = (value: string): string => value.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2').replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
+    if (operation.path) return explicitRoute(operation.path);
     return '/' + [prefix, ...segments.slice(skip).map(kebab), ...(includeName ? [kebab(operation.name)] : [])].filter(Boolean).join('/');
 }
 /** Keep the operation name unless omission was requested and the route namespace is unambiguous. */
@@ -52,24 +55,30 @@ const jsonObject = (value: string | undefined): boolean => {
     try { const parsed: unknown = JSON.parse(value); return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed); } catch { return false; }
 };
 
-/** Decide availability first, before authorization, validation and the handler: a part that is not available is refused as such. */
-function gated(operation: Operation, service: () => AvailabilityService | undefined): Operation {
-    const refusal = async (input: unknown, context: ExecutionContext): Promise<CommandResult | QueryResult | undefined> => {
+function refused(operation: Operation, context: ExecutionContext, values: Parameters<typeof commandResult>[1]): CommandResult | QueryResult {
+    return operation.kind === 'command' ? commandResult(context, values) : queryResult(context, values);
+}
+
+function refusalFor(operation: Operation, service: () => AvailabilityService | undefined) {
+    return async (input: unknown, context: ExecutionContext): Promise<CommandResult | QueryResult | undefined> => {
         const availability = service();
         const part = availability?.partOf(operation);
         if (!availability || !part) return undefined;
         try {
             const decision = await availability.decide(context, part, input);
             if (decision.isAvailable) return undefined;
-            return operation.kind === 'command'
-                ? commandResult(context, { isAuthorized: false, authorizationFailureReason: decision.reason })
-                : queryResult(context, { isAuthorized: false, authorizationFailureReason: decision.reason });
+            return refused(operation, context, { isAuthorized: false, authorizationFailureReason: decision.reason });
         } catch (error) {
             if (!(error instanceof AvailabilityFailure)) throw error;
             const values = { exceptionMessages: ['The availability could not be decided. Try again.'], isRetryable: true };
-            return operation.kind === 'command' ? commandResult(context, values) : queryResult(context, values);
+            return refused(operation, context, values);
         }
     };
+}
+
+/** Decide availability first, before authorization, validation and the handler: a part that is not available is refused as such. */
+function gated(operation: Operation, service: () => AvailabilityService | undefined): Operation {
+    const refusal = refusalFor(operation, service);
     return { ...operation,
         async run(input, context, options) { return await refusal(input, context) ?? operation.run(input, context, options); },
         ...operation.validateCommand ? { async validateCommand(input: unknown, context: ExecutionContext) {
@@ -77,87 +86,158 @@ function gated(operation: Operation, service: () => AvailabilityService | undefi
         } } : {} };
 }
 
+type Definition = (NonNullable<ArcOptions['commands']> | NonNullable<ArcOptions['queries']> | NonNullable<ArcOptions['observableQueries']>)[number];
+
+function resolveRoutePrefix(options: ArcOptions): string {
+    const prefix = options.generatedApis?.routePrefix ?? 'api';
+    if (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix)) throw new Error('Unsafe Arc prefix');
+    return prefix;
+}
+
+function resolveSegmentsToSkip(options: ArcOptions): number {
+    const skip = options.generatedApis?.segmentsToSkipForRoute ?? 0;
+    if (!Number.isSafeInteger(skip) || skip < 0) throw new Error('Invalid namespace segments to skip');
+    return skip;
+}
+
+function inspectClientOutput(item: Definition, options: ArcOptions): void {
+    if (!item.clientOutput) return;
+    const id = fullyQualifiedName(item);
+    if (options.queries?.some(query => query === item) || options.observableQueries?.some(query => query === item))
+        inspectClientQueryInput(item.schema, id);
+    inspectClientInput(item.schema, id);
+}
+
+function assertObservableSchemesSupported(item: Definition, options: ArcOptions): void {
+    if (options.observableQueries?.includes(item as NonNullable<ArcOptions['observableQueries']>[number]) &&
+        authorizationRequirements(item.authorization).some(requirement => requirement.schemes?.length))
+        throw new InvalidAuthorizationConfiguration(`Authentication schemes on observable query '${item.name}' require per-subscription authentication, which the hub does not support.`);
+}
+
+function assertUnambiguousArguments(item: Definition): void {
+    if (!(item.schema instanceof z.ZodObject)) return;
+    const folded = Object.keys(item.schema.shape).map(key => key.toLowerCase());
+    if (new Set(folded).size !== folded.length) throw new Error(`Ambiguous Arc argument names: ${item.name}`);
+}
+
+function validateDefinitions(options: ArcOptions): void {
+    for (const item of [...options.commands ?? [], ...options.queries ?? [], ...options.observableQueries ?? []]) {
+        inspectClientOutput(item, options);
+        validateAuthorization(item.authorization, item.name, options.authorizationPolicies ?? {}, options.authenticationSchemes ?? {});
+        assertObservableSchemesSupported(item, options);
+        assertUnambiguousArguments(item);
+    }
+}
+
+function healthOperation(options: ArcOptions, observeHealth: (context: ExecutionContext) => ObservableSource<QueryHealthSnapshot>): Operation[] {
+    if (!options.query?.enableObservableHealth) return [];
+    return [{ ...observableOperation({
+        name: 'ObserveHealth', namespace: 'QueryHealth', path: '/.cratis/queries/health',
+        schema: z.object({}), authorization: { authenticated: true },
+        observe: (_input, context) => observeHealth(context)
+    }, '/.cratis/queries/health', options), internal: true }];
+}
+
+function availabilityOperation(options: ArcOptions, availability: AvailabilityHooks | undefined): Operation[] {
+    if (!availability) return [];
+    return [{ ...observableOperation({
+        name: 'AvailableParts', namespace: 'Cratis.Arc.Availability', path: '/.cratis/availability',
+        schema: z.object({ part: z.string().optional(), arguments: z.string().optional().refine(jsonObject, 'The arguments must be a JSON object') }),
+        authorization: { anonymous: true },
+        observe: (input, context) => availability.observe(context, { part: input.part || undefined,
+            arguments: input.arguments ? JSON.parse(input.arguments) as unknown : undefined })
+    }, '/.cratis/availability', options), internal: true }];
+}
+
+const discoveryPaths = ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization',
+    '/.cratis/identity-details/schema', '/.cratis/users', '/.cratis/tenants', '/.cratis/context', '/openapi.json'];
+
+function baseEndpoints(options: ArcOptions, discoveryAccess: DiscoveryAccess, availability: AvailabilityHooks | undefined): Map<string, string> {
+    const endpoints = new Map<string, string>([
+        ['/.cratis/commands', 'GET'], ['/.cratis/queries', 'GET'], ['/.cratis/authorization', 'GET'],
+        ['/.cratis/identity-details/schema', 'GET'], ['/.cratis/users', 'GET'],
+        ['/.cratis/tenants', 'GET'], ['/.cratis/context', 'GET'], ['/openapi.json', 'GET'],
+        ['/.cratis/queries/ws', 'GET'], ['/.cratis/queries/sse', 'GET'],
+        ['/.cratis/queries/sse/subscribe', 'POST'], ['/.cratis/queries/sse/unsubscribe', 'POST']
+    ]);
+    if (options.identityDetails) endpoints.set('/.cratis/me', 'GET');
+    if (discoveryAccess.mapped) endpoints.set(RehearsalRoutes.rehearsals, 'GET');
+    if (discoveryAccess.mapped && availability) endpoints.set(RehearsalRoutes.availabilityModel, 'GET');
+    if (Switching.isOffered(options.switching)) endpoints.set(RehearsalRoutes.selectable, 'GET');
+    return endpoints;
+}
+
+function withdrawEndpoints(endpoints: Map<string, string>, options: ArcOptions, discoveryAccess: DiscoveryAccess): void {
+    if (!discoveryAccess.mapped) for (const path of discoveryPaths) endpoints.delete(path);
+    if (options.introspection?.enabled === false) for (const path of ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization', '/openapi.json'])
+        endpoints.delete(path);
+}
+
+function initialEndpoints(options: ArcOptions, discoveryAccess: DiscoveryAccess, availability: AvailabilityHooks | undefined): { endpoints: Map<string, string>; reserved: Set<string> } {
+    const endpoints = baseEndpoints(options, discoveryAccess, availability);
+    const reserved = new Set([...endpoints.keys(), '/.cratis/me', ...Object.values(RehearsalRoutes)]);
+    withdrawEndpoints(endpoints, options, discoveryAccess);
+    return { endpoints, reserved };
+}
+
+function isRouteTaken(path: string, routes: ReadonlyMap<string, Operation>, reserved: ReadonlySet<string>): boolean {
+    return routes.has(path) || reserved.has(path);
+}
+
+function hasRouteConflict(operation: Operation, routes: ReadonlyMap<string, Operation>, reserved: ReadonlySet<string>): boolean {
+    return isRouteTaken(operation.route, routes, reserved) ||
+        (operation.kind === 'command' && isRouteTaken(operation.route + '/validate', routes, reserved));
+}
+
+function queryMethod(options: ArcOptions): string {
+    return options.generatedApis?.enableQueryHttpMethod === false ? 'GET' : 'GET, QUERY';
+}
+
+function registerOperation(operation: Operation, options: ArcOptions, routes: Map<string, Operation>, endpoints: Map<string, string>): void {
+    routes.set(operation.route, operation);
+    endpoints.set(operation.route, operation.kind === 'command' ? 'POST' : queryMethod(options));
+    if (operation.kind === 'command') {
+        routes.set(operation.route + '/validate', operation);
+        endpoints.set(operation.route + '/validate', 'POST');
+    }
+}
+
+function registerOperations(operations: readonly Operation[], options: ArcOptions, routes: Map<string, Operation>,
+    endpoints: Map<string, string>, reserved: ReadonlySet<string>): void {
+    const names = new Set<string>();
+    for (const operation of operations) {
+        const name = `${operation.namespace ?? ''}.${operation.name}`.toLowerCase();
+        if (names.has(name)) throw new Error(`Duplicate Arc operation: ${name}`);
+        names.add(name);
+        if (hasRouteConflict(operation, routes, reserved)) throw new Error(`Duplicate Arc route: ${operation.route}`);
+        registerOperation(operation, options, routes, endpoints);
+    }
+}
+
 export function createRouteTable(options: ArcOptions, discoveryAccess: DiscoveryAccess, observeHealth: (context: ExecutionContext) => ObservableSource<QueryHealthSnapshot>,
     availability?: AvailabilityHooks): {
     commands: readonly Operation[]; queries: readonly Operation[]; routes: ReadonlyMap<string, Operation>; endpoints: ReadonlyMap<string, string>
 } {
-        const prefix = options.generatedApis?.routePrefix ?? 'api';
-        if (prefix && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix)) throw new Error('Unsafe Arc prefix');
-        const skip = options.generatedApis?.segmentsToSkipForRoute ?? 0;
-        if (!Number.isSafeInteger(skip) || skip < 0) throw new Error('Invalid namespace segments to skip');
-        for (const item of [...options.commands ?? [], ...options.queries ?? [], ...options.observableQueries ?? []]) {
-            if (item.clientOutput) {
-                const id = fullyQualifiedName(item);
-                if (options.queries?.some(query => query === item) || options.observableQueries?.some(query => query === item))
-                    inspectClientQueryInput(item.schema, id);
-                inspectClientInput(item.schema, id);
-            }
-            validateAuthorization(item.authorization, item.name, options.authorizationPolicies ?? {}, options.authenticationSchemes ?? {});
-            if (options.observableQueries?.includes(item as NonNullable<ArcOptions['observableQueries']>[number]) &&
-                authorizationRequirements(item.authorization).some(requirement => requirement.schemes?.length))
-                throw new InvalidAuthorizationConfiguration(`Authentication schemes on observable query '${item.name}' require per-subscription authentication, which the hub does not support.`);
-            if (item.schema instanceof z.ZodObject) {
-                const folded = Object.keys(item.schema.shape).map(key => key.toLowerCase());
-                if (new Set(folded).size !== folded.length) throw new Error(`Ambiguous Arc argument names: ${item.name}`);
-            }
-        }
-        const includeCommandName = options.generatedApis?.includeCommandNameInRoute;
-        const includeQueryName = options.generatedApis?.includeQueryNameInRoute;
-        const commandDefinitions = options.commands ?? [];
-        const queryDefinitions = [...options.queries ?? [], ...options.observableQueries ?? []];
-        const gate = (operation: Operation): Operation => availability ? gated(operation, availability.service) : operation;
-        const commands = commandDefinitions.map(item => gate(commandOperation(item, routeFor(item, prefix, skip,
-            includeRouteName(item, commandDefinitions, skip, includeCommandName)), options)));
-        const queries = [
-            ...(options.queries ?? []).map(item => gate(queryOperation(item, routeFor(item, prefix, skip,
-                includeRouteName(item, queryDefinitions, skip, includeQueryName)), false, options))),
-            ...(options.observableQueries ?? []).map(item => gate(observableOperation(item, routeFor(item, prefix, skip,
-                includeRouteName(item, queryDefinitions, skip, includeQueryName)), options))),
-            ...(options.query?.enableObservableHealth ? [{ ...observableOperation({
-                name: 'ObserveHealth', namespace: 'QueryHealth', path: '/.cratis/queries/health',
-                schema: z.object({}), authorization: { authenticated: true },
-                observe: (_input, context) => observeHealth(context)
-            }, '/.cratis/queries/health', options), internal: true }] : []),
-            ...(availability ? [{ ...observableOperation({
-                name: 'AvailableParts', namespace: 'Cratis.Arc.Availability', path: '/.cratis/availability',
-                schema: z.object({ part: z.string().optional(), arguments: z.string().optional().refine(jsonObject, 'The arguments must be a JSON object') }),
-                authorization: { anonymous: true },
-                observe: (input, context) => availability.observe(context, { part: input.part || undefined,
-                    arguments: input.arguments ? JSON.parse(input.arguments) as unknown : undefined })
-            }, '/.cratis/availability', options), internal: true }] : [])
-        ];
-        const routes = new Map<string, Operation>();
-        const names = new Set<string>();
-        const endpoints = new Map<string, string>([
-            ['/.cratis/commands', 'GET'], ['/.cratis/queries', 'GET'], ['/.cratis/authorization', 'GET'],
-            ['/.cratis/identity-details/schema', 'GET'], ['/.cratis/users', 'GET'],
-            ['/.cratis/tenants', 'GET'], ['/.cratis/context', 'GET'], ['/openapi.json', 'GET'],
-            ['/.cratis/queries/ws', 'GET'], ['/.cratis/queries/sse', 'GET'],
-            ['/.cratis/queries/sse/subscribe', 'POST'], ['/.cratis/queries/sse/unsubscribe', 'POST']
-        ]);
-        if (options.identityDetails) endpoints.set('/.cratis/me', 'GET');
-        if (discoveryAccess.mapped) endpoints.set(RehearsalRoutes.rehearsals, 'GET');
-        if (discoveryAccess.mapped && availability) endpoints.set(RehearsalRoutes.availabilityModel, 'GET');
-        if (Switching.isOffered(options.switching)) endpoints.set(RehearsalRoutes.selectable, 'GET');
-        const reserved = new Set([...endpoints.keys(), '/.cratis/me', ...Object.values(RehearsalRoutes)]);
-        if (!discoveryAccess.mapped) for (const path of ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization',
-            '/.cratis/identity-details/schema', '/.cratis/users', '/.cratis/tenants', '/.cratis/context', '/openapi.json']) endpoints.delete(path);
-        if (options.introspection?.enabled === false) for (const path of ['/.cratis/commands', '/.cratis/queries', '/.cratis/authorization', '/openapi.json'])
-            endpoints.delete(path);
-        for (const operation of [...commands, ...queries]) {
-            const name = `${operation.namespace ?? ''}.${operation.name}`.toLowerCase();
-            if (names.has(name)) throw new Error(`Duplicate Arc operation: ${name}`);
-            names.add(name);
-            if (routes.has(operation.route) || reserved.has(operation.route) ||
-                (operation.kind === 'command' && (routes.has(operation.route + '/validate') || reserved.has(operation.route + '/validate'))))
-                throw new Error(`Duplicate Arc route: ${operation.route}`);
-            routes.set(operation.route, operation);
-            endpoints.set(operation.route, operation.kind === 'command' ? 'POST' :
-                options.generatedApis?.enableQueryHttpMethod === false ? 'GET' : 'GET, QUERY');
-            if (operation.kind === 'command') {
-                routes.set(operation.route + '/validate', operation);
-                endpoints.set(operation.route + '/validate', 'POST');
-            }
-        }
+    const prefix = resolveRoutePrefix(options);
+    const skip = resolveSegmentsToSkip(options);
+    validateDefinitions(options);
+    const includeCommandName = options.generatedApis?.includeCommandNameInRoute;
+    const includeQueryName = options.generatedApis?.includeQueryNameInRoute;
+    const commandDefinitions = options.commands ?? [];
+    const queryDefinitions = [...options.queries ?? [], ...options.observableQueries ?? []];
+    const gate = (operation: Operation): Operation => availability ? gated(operation, availability.service) : operation;
+    const commands = commandDefinitions.map(item => gate(commandOperation(item, routeFor(item, prefix, skip,
+        includeRouteName(item, commandDefinitions, skip, includeCommandName)), options)));
+    const queries = [
+        ...(options.queries ?? []).map(item => gate(queryOperation(item, routeFor(item, prefix, skip,
+            includeRouteName(item, queryDefinitions, skip, includeQueryName)), false, options))),
+        ...(options.observableQueries ?? []).map(item => gate(observableOperation(item, routeFor(item, prefix, skip,
+            includeRouteName(item, queryDefinitions, skip, includeQueryName)), options))),
+        ...healthOperation(options, observeHealth),
+        ...availabilityOperation(options, availability)
+    ];
+    const routes = new Map<string, Operation>();
+    const { endpoints, reserved } = initialEndpoints(options, discoveryAccess, availability);
+    registerOperations([...commands, ...queries], options, routes, endpoints, reserved);
     return { commands, queries, routes, endpoints };
 }
