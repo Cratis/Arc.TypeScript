@@ -20,7 +20,7 @@ const paging = { type: 'object', properties: {
 }, required: ['page', 'size', 'totalItems', 'totalPages'] };
 
 /** Describe only output types known at registration time; never guess a low-level handler's return type. */
-export function resultSchema(operation: Operation, success = true): Record<string, unknown> {
+export function resultSchema(operation: Operation, success = true) {
     const result = operation.generatedReturn;
     const properties: Record<string, unknown> = { ...common };
     const required = [...Object.keys(common)];
@@ -39,4 +39,12 @@ export function resultSchema(operation: Operation, success = true): Record<strin
             { anyOf: [value, { type: 'null' }] } : value;
     }
     return { type: 'object', properties, required };
+}
+
+/** Describe the JSON envelope for a pending observable snapshot. */
+export function notReadySnapshotSchema(operation: Operation) {
+    const schema = resultSchema(operation, false);
+    schema.properties.notReadyHint = { type: 'string', description: 'How to wait for the first observable query result.' };
+    schema.required.push('notReadyHint');
+    return schema;
 }
