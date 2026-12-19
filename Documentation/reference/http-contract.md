@@ -61,11 +61,12 @@ A result is 200 when successful, then 403 for authorization failures, 400 for va
 | Discovery denial body | Empty 401/403 on the ASP.NET fixture | JSON `{ error }` with the same status |
 | `waitForFirstResultTimeout` | Larger values accepted; unknown booleans ignored | At most 120 seconds; unknown booleans rejected |
 
-Numeric concept GET arguments bind successfully on both runtimes. Both apply GET sorting and reject invalid sort directions. The suite also pins a host-specific difference that is not a choice of Arc for TypeScript:
+Numeric concept GET arguments bind successfully on both runtimes. Both apply GET sorting and reject invalid sort directions. The suite also pins differences specific to the reference host and its version:
 
 | Request | Arc on .NET 22.45.0 | Arc for TypeScript |
 | --- | --- | --- |
 | An unknown path under Express | Empty 404 with a correlation header | Express's own HTML 404, without an Arc correlation header |
+| Pending plain-HTTP observable snapshot | 202 without `notReadyHint` (the fixture predates the hint) | 202 with `notReadyHint` |
 
 The paired `yarn test:conformance` suite pins these differences against a .NET host on `Cratis.Arc` 22.45.0; see [How parity is checked](capabilities.md#how-parity-is-checked).
 

@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { z } from 'zod';
 import type { ArcServer } from '../ArcServer.js';
+import { IdentityDetailsWithRoles } from '../identity/IdentityDetailsWithRoles.js';
 import type { Principal } from '../identity/Principal.js';
 import type { ExecutionContext } from '../execution/ExecutionContext.js';
 import type { NativeRequestContext } from './NativeRequestContext.js';
@@ -14,16 +15,24 @@ import { sourcesFor } from '../tenancy/sourcesFor.js';
 import { TenantResolverType } from '../tenancy/TenantResolverType.js';
 import { switchingCaller } from '../switching/SwitchingCaller.js';
 
+// Unicode White_Space (not ECMAScript trim) and UTF-16 code-unit sorting match .NET's role union.
+const blankRole = /^\p{White_Space}*$/u;
+
+function displayRoles(principalRoles: readonly string[], extraRoles: readonly string[]): string[] {
+    return [...new Set([...principalRoles, ...extraRoles].filter(role => role != null && !blankRole.test(role)))].sort();
+}
+
 /** Resolve the current identity and its client cookie in the provider's scope. */
 export async function handleIdentity(server: ArcServer, bindings: RequestBindings, context: ExecutionContext,
     principal: Principal, native: NativeRequestContext | undefined, response: EndpointResponse): Promise<Response> {
     const json = await observe(WellKnownTelemetryNames.identityResolveSpan, context.correlationId, {}, () => bindings.runProvider(context, async () => {
-        const details = await server.options.identityDetails!.provide(principal, context);
+        const result = await server.options.identityDetails!.provide(principal, context);
+        const { details, roles } = result instanceof IdentityDetailsWithRoles ? result : { details: result, roles: [] };
         if (details === undefined) return undefined;
         const parsed = server.options.identityDetails!.schema!.parse(details);
         // The current rehearsal and what the caller can switch let the frontend show where it runs and what it may change.
         const identity = { id: principal.id, name: principal.name ?? '', isAuthenticated: true, isAuthorized: true,
-            roles: principal.roles, details: parsed, rehearsal: context.rehearsal?.rehearsal?.name ?? null,
+            roles: displayRoles(principal.roles, roles), details: parsed, rehearsal: context.rehearsal?.rehearsal?.name ?? null,
             switching: await server.switching.describe(switchingCaller(principal, context.tenantId, context.correlationId), context.rehearsal) };
         const serialized = JSON.stringify(identity);
         // atob() in the existing client decodes bytes as Latin-1, not UTF-8.

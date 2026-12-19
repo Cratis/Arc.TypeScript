@@ -60,15 +60,9 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
             (subjectField ? chronicleIdentity(Reflect.get(context.command as object, subjectField), 'subject') : undefined) ?? route.subject;
         const reference = eventSourceReferenceFor((context.command as object).constructor);
         if (reference) validateEventSourceReference(`Command ${(context.command as object).constructor.name}`, reference, route);
-        const routing: CommandEventRouting = { legacy: route, reference, streamId };
-        const entries: EventForEventSourceId[] = values.map(item => {
-            const original: EventForEventSourceId = isRoutedEvent(item) ? item : { eventSourceId: selectedId, event: item as object };
-            if (typeof original.eventSourceId !== 'string' || !original.eventSourceId.trim())
-                throw new Error('Every appended event must have a nonempty event source id');
-            return { eventSourceId: original.eventSourceId, event: original.event, ...routeEntry(original, routing),
-                subject: original.subject ?? subject ?? original.eventSourceId,
-                tags: original.tags, occurred: original.occurred };
-        });
+        const routing: CommandEventRouting = { legacy: route, streamId };
+        const immediateRouting: CommandEventRouting = { ...routing, reference };
+        const entries = values.map(item => routeImmediateEvent(item, selectedId, immediateRouting, subject));
         assertEventSourcesSupported(store, entries);
         const scopes: Record<string, ConcurrencyScope> = { ...exact?.scopes,
             ...(value instanceof AggregateRootCommitResult ? value.scopes : {}) };
@@ -87,7 +81,8 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
         context.signal.throwIfAborted();
         const options: AppendOptions = { correlationId: context.correlationId,
             ...(Object.keys(scopes).length ? { concurrencyScopes: scopes } : {}) };
-        const schedules = scheduled?.schedules ?? [];
+        // The SDK supports string routing for schedules, not per-schedule event source definitions.
+        const schedules = scheduled?.schedules.map(schedule => ({ ...schedule, ...routeReturnedEvent(schedule, routing, subject) })) ?? [];
         const unit = ChronicleUnitOfWork.active();
         if (unit) {
             unit.stage(store, context, entries, options, schedules);
@@ -95,7 +90,7 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
             return;
         }
         // Schedules commit in the events' own transaction, so they are sent with the events in one append.
-        const written = schedules.length > 0 ? await store.eventLog.appendManyWithSchedules(entries, [...schedules], options) : undefined;
+        const written = schedules.length > 0 ? await store.eventLog.appendManyWithSchedules(entries, schedules, options) : undefined;
         const results = written ? written.events : await store.eventLog.appendMany(entries, options);
         const outcome = written ? checkScheduledResults(written, entries.length) : checkResults(results, entries.length);
         if (!outcome) {
@@ -105,6 +100,22 @@ export class ChronicleResponseHandler implements CommandResponseValueHandler {
         }
         return outcome;
     }
+}
+
+/** Prepare an immediate entry, including the event source ID fallback for its subject. */
+function routeImmediateEvent(item: unknown, eventSourceId: string, routing: CommandEventRouting, subject: string | undefined): EventForEventSourceId {
+    const original: EventForEventSourceId = isRoutedEvent(item) ? item : { eventSourceId, event: item as object };
+    if (typeof original.eventSourceId !== 'string' || !original.eventSourceId.trim())
+        throw new Error('Every appended event must have a nonempty event source id');
+    const routed = routeReturnedEvent(original, routing, subject);
+    return { eventSourceId: original.eventSourceId, event: original.event, ...routed,
+        subject: routed.subject ?? original.eventSourceId, tags: original.tags, occurred: original.occurred };
+}
+
+/** Apply command defaults, leaving an unset subject for the append path to default. */
+function routeReturnedEvent(event: EventForEventSourceId, routing: CommandEventRouting, commandSubject: string | undefined) {
+    const subject = event.subject ?? commandSubject;
+    return { ...routeEntry(event, routing), ...(subject === undefined ? {} : { subject }) };
 }
 
 /** The source and stream type an entry is stored under, resolving a definition through the store. */

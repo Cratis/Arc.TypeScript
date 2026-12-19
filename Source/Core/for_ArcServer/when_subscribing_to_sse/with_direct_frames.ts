@@ -30,4 +30,5 @@ describe('when subscribing to SSE with direct frames', () => {
     it('should start with a direct JSON frame', () => { text.startsWith('data: {').should.equal(true); });
     it('should terminate the frame with a blank line', () => { text.endsWith('}\n\n').should.equal(true); });
     it('should include the current value without a hub envelope', () => { JSON.parse(text.slice(6)).data.should.deep.equal([5]); });
+    it('should omit the snapshot hint from the frame', () => { JSON.parse(text.slice(6)).should.not.have.property('notReadyHint'); });
 });
