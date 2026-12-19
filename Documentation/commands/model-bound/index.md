@@ -77,7 +77,7 @@ The route combines the discovery namespace and the class name: `Tasks.Registrati
 
 ## Build-time checks
 
-Arc rejects declarations that would silently do nothing: `@inject` or authorization decorators on `provide()`, authorization on `handle()`, and a class added with `add()` that has no Arc decorator. The [ESLint rules](../../code-analysis/index.md) catch many of the same mistakes in the editor.
+Arc rejects declarations that would silently do nothing: authorization decorators on `provide()` or `handle()`, `@inject` on any method other than `handle()` or `provide()`, and a class added with `add()` that has no Arc decorator. The [ESLint rules](../../code-analysis/index.md) catch many of the same mistakes in the editor.
 
 ## Related
 
