@@ -4,11 +4,85 @@ import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { FetchArcApplication } from './FetchArcApplication.js';
 import type { ArcBuilderOptions } from './configuration/ArcBuilderOptions.js';
-import { configurationEnvironment, loadConfiguration } from './configuration/loadConfiguration.js';
+import { configurationEnvironment, loadConfiguration, type CratisConfiguration } from './configuration/loadConfiguration.js';
+import type { ArcOptions } from './ArcOptions.js';
 import { NodeArcApplicationBuilder } from './NodeArcApplicationBuilder.js';
 import { runArc } from './http/runArc.js';
 import type { ArcNodeRunOptions } from './http/ArcNodeRunOptions.js';
 import { shutdownArcHost } from './http/shutdownArcHost.js';
+
+type ArcSettings = NonNullable<NonNullable<CratisConfiguration['Cratis']>['Arc']>;
+type CodeOptions = Omit<ArcBuilderOptions, 'configuration'>;
+
+/** Merge a configured section with code key by key, leaving it absent when neither side sets it. */
+function mergeSection<A extends object, B extends object>(configured: A | undefined, code: B | undefined): (A & B) | undefined {
+    return configured || code ? { ...configured, ...code } as A & B : undefined;
+}
+
+function mergeIntrospection(configured: ArcSettings['introspection'], code: CodeOptions['introspection']) {
+    return {
+        enabled: code?.enabled ?? configured?.enabled,
+        requireAuthentication: code?.requireAuthentication ?? configured?.requireAuthentication,
+        roles: code?.roles ?? configured?.roles
+    };
+}
+
+function mergeForwardedIdentity(configured: ArcSettings['forwardedIdentity'], code: CodeOptions['forwardedIdentity']) {
+    if (!configured && !code) return undefined;
+    // The nested sections merge key by key too, so code can add a nonce store or bearer verifier to bound keys.
+    const clientCertificate = mergeSection(configured?.clientCertificate, code?.clientCertificate);
+    const v2 = mergeSection(configured?.v2, code?.v2);
+    return { ...configured, ...code, ...clientCertificate ? { clientCertificate } : {}, ...v2 ? { v2 } : {} };
+}
+
+function exposeExceptionDetails(configured: ArcSettings | undefined, code: CodeOptions, environment: string | undefined): boolean {
+    return code.exposeExceptionDetails ?? configured?.exposeExceptionDetails ?? environment?.toLowerCase() === 'development';
+}
+
+/** Code options win over configured settings; sections merge key by key. */
+function mergeArcOptions(configured: ArcSettings | undefined, code: CodeOptions, environment: string | undefined): ArcOptions {
+    return { ...configured, ...code,
+        environmentName: code.environmentName ?? environment ?? 'Production',
+        introspection: mergeIntrospection(configured?.introspection, code.introspection),
+        exposeExceptionDetails: exposeExceptionDetails(configured, code, environment),
+        correlationId: { ...configured?.correlationId, ...code.correlationId },
+        tenancy: mergeSection(configured?.tenancy, code.tenancy),
+        generatedApis: { ...configured?.generatedApis, ...code.generatedApis },
+        query: { ...configured?.query, ...code.query },
+        switching: { ...configured?.switching, ...code.switching },
+        forwardedIdentity: mergeForwardedIdentity(configured?.forwardedIdentity, code.forwardedIdentity),
+        onBehalfOf: mergeSection(configured?.onBehalfOf, code.onBehalfOf),
+        hosting: { ...configured?.hosting, ...code.hosting } };
+}
+
+function parseApplicationUrl(configuredUrl: string): URL {
+    try { return new URL(configuredUrl); }
+    catch { throw new Error('Invalid Arc application URL'); }
+}
+
+/** Only a plain http root without query, fragment or credentials can be listened on. */
+function isPlainHttpRoot(address: URL): boolean {
+    const root = address.protocol === 'http:' && address.pathname === '/';
+    return root && !address.search && !address.hash && !address.username && !address.password;
+}
+
+function listenerAddress(configuredUrl: string): URL {
+    const address = parseApplicationUrl(configuredUrl);
+    if (!isPlainHttpRoot(address)) throw new Error('Invalid Arc application URL');
+    return address;
+}
+
+function listenerOptionsFor(configuredUrl: string | undefined, options: ArcNodeRunOptions | undefined): ArcNodeRunOptions | undefined {
+    if (configuredUrl === undefined) return options;
+    const address = listenerAddress(configuredUrl);
+    return { ...options, host: options?.host ?? (address.hostname === '+' ? '0.0.0.0' : address.hostname),
+        port: options?.port ?? Number(address.port || 80) };
+}
+
+function shutdownFailure(failures: unknown[]): unknown {
+    if (failures.length === 1) return failures[0];
+    return failures.length ? new AggregateError(failures, 'Arc application shutdown failed') : undefined;
+}
 
 /** A built Arc server with optional ownership of a standalone Node listener. */
 export class ArcApplication extends FetchArcApplication {
@@ -17,32 +91,7 @@ export class ArcApplication extends FetchArcApplication {
         const { configuration, ...code } = options;
         const settings = configuration === false ? {} : loadConfiguration(configuration?.file, configuration?.env, code.logger);
         const environment = configurationEnvironment(configuration === false ? process.env : configuration?.env ?? process.env);
-        return new NodeArcApplicationBuilder({ ...settings.Cratis?.Arc, ...code,
-            environmentName: code.environmentName ?? environment ?? 'Production',
-            introspection: {
-                enabled: code.introspection?.enabled ?? settings.Cratis?.Arc?.introspection?.enabled,
-                requireAuthentication: code.introspection?.requireAuthentication ?? settings.Cratis?.Arc?.introspection?.requireAuthentication,
-                roles: code.introspection?.roles ?? settings.Cratis?.Arc?.introspection?.roles
-            },
-            exposeExceptionDetails: code.exposeExceptionDetails ?? settings.Cratis?.Arc?.exposeExceptionDetails ??
-                environment?.toLowerCase() === 'development',
-            correlationId: { ...settings.Cratis?.Arc?.correlationId, ...code.correlationId },
-            tenancy: settings.Cratis?.Arc?.tenancy || code.tenancy
-                ? { ...settings.Cratis?.Arc?.tenancy, ...code.tenancy } : undefined,
-            generatedApis: { ...settings.Cratis?.Arc?.generatedApis, ...code.generatedApis },
-            query: { ...settings.Cratis?.Arc?.query, ...code.query },
-            switching: { ...settings.Cratis?.Arc?.switching, ...code.switching },
-            forwardedIdentity: settings.Cratis?.Arc?.forwardedIdentity || code.forwardedIdentity
-                ? { ...settings.Cratis?.Arc?.forwardedIdentity, ...code.forwardedIdentity,
-                    // The nested sections merge key by key too, so code can add a nonce store or bearer verifier to bound keys.
-                    ...settings.Cratis?.Arc?.forwardedIdentity?.clientCertificate || code.forwardedIdentity?.clientCertificate
-                        ? { clientCertificate: { ...settings.Cratis?.Arc?.forwardedIdentity?.clientCertificate, ...code.forwardedIdentity?.clientCertificate } }
-                        : {},
-                    ...settings.Cratis?.Arc?.forwardedIdentity?.v2 || code.forwardedIdentity?.v2
-                        ? { v2: { ...settings.Cratis?.Arc?.forwardedIdentity?.v2, ...code.forwardedIdentity?.v2 } } : {} } : undefined,
-            onBehalfOf: settings.Cratis?.Arc?.onBehalfOf || code.onBehalfOf
-                ? { ...settings.Cratis?.Arc?.onBehalfOf, ...code.onBehalfOf } : undefined,
-            hosting: { ...settings.Cratis?.Arc?.hosting, ...code.hosting } }, settings);
+        return new NodeArcApplicationBuilder(mergeArcOptions(settings.Cratis?.Arc, code, environment), settings);
     }
     #listener?: { server: HttpServer | HttpsServer; close(): Promise<void> };
     #disposed = false;
@@ -51,18 +100,7 @@ export class ArcApplication extends FetchArcApplication {
     async start(options?: ArcNodeRunOptions): Promise<void> {
         if (this.#disposed) throw new Error('Arc application is disposed');
         if (this.#listener) throw new Error('Arc application is already running');
-        const configuredUrl = this.server.options.hosting?.applicationUrl;
-        let listenerOptions = options;
-        if (configuredUrl !== undefined) {
-            let address: URL;
-            try { address = new URL(configuredUrl); }
-            catch { throw new Error('Invalid Arc application URL'); }
-            if (address.protocol !== 'http:' || address.pathname !== '/' || address.search || address.hash || address.username ||
-                address.password) throw new Error('Invalid Arc application URL');
-            listenerOptions = { ...options, host: options?.host ?? (address.hostname === '+' ? '0.0.0.0' : address.hostname),
-                port: options?.port ?? Number(address.port || 80) };
-        }
-        const listener = await runArc(this.server, listenerOptions);
+        const listener = await runArc(this.server, listenerOptionsFor(this.server.options.hosting?.applicationUrl, options));
         if (this.#disposed) {
             await listener.close();
             throw new Error('Arc application is disposed');
@@ -104,8 +142,7 @@ export class ArcApplication extends FetchArcApplication {
         const failures: unknown[] = [];
         try { await listener?.close(); } catch (error) { failures.push(error); }
         try { await this.server.dispose(); } catch (error) { failures.push(error); }
-        const failure = failures.length === 1 ? failures[0] : failures.length ?
-            new AggregateError(failures, 'Arc application shutdown failed') : undefined;
+        const failure = shutdownFailure(failures);
         this.#onStopped?.(failure);
         if (failure) throw failure;
     }
