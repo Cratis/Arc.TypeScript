@@ -11,7 +11,7 @@ const cases: readonly [string, SwitchingOptions, string[]][] = [
     ['override roles', { overrideRoles: ['Reader'] }, [warning]],
     ['both', { overridePermission: 'narrow', overrideRoles: 'Reader, Tester' }, [warning]],
     ['an override permission that cannot be read', { overridePermission: 'everything' },
-        [warning, 'The deprecated rehearsal override permission \'everything\' cannot be read and is ignored']],
+        [warning, 'The deprecated rehearsal override permission cannot be read and is ignored']],
     ['the none override permission and blank override roles', { overridePermission: 'None', overrideRoles: ' , ' }, []],
     ['rehearsal roles alone', { rehearsalRoles: 'Tester' }, []]
 ];

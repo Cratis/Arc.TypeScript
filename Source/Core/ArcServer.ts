@@ -133,9 +133,12 @@ export class ArcServer {
                 isAvailableTo: async (caller, gates) => this.#availability?.isAvailableTo({ principal: caller.principal, tenantId: await caller.tenant() }, gates) ?? false,
                 isAuthorizedBy: (caller, policy, rehearsal) => this.#isAuthorizedBy(caller, policy, rehearsal)
             });
+        // A missing or failing application logger must not lose the warning or stop the server from starting.
         for (const report of deprecatedSwitchingSettingsReports(options.switching)) {
-            try { Promise.resolve(options.logger?.(new Error(report), '')).catch(() => {}); }
-            catch { /* A failing logger never stops the server from starting. */ }
+            if (options.logger) {
+                try { void Promise.resolve(options.logger(new Error(report), '')).catch(() => console.warn(report)); }
+                catch { console.warn(report); }
+            } else console.warn(report);
         }
         this.audit = options.audit ?? new LoggingAudit();
         this.#ownsServices = !(options.services instanceof ServiceRegistry);
