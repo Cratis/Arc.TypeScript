@@ -30,9 +30,11 @@ function mergeIntrospection(configured: ArcSettings['introspection'], code: Code
 function mergeForwardedIdentity(configured: ArcSettings['forwardedIdentity'], code: CodeOptions['forwardedIdentity']) {
     if (!configured && !code) return undefined;
     // The nested sections merge key by key too, so code can add a nonce store or bearer verifier to bound keys.
-    const clientCertificate = mergeSection(configured?.clientCertificate, code?.clientCertificate);
-    const v2 = mergeSection(configured?.v2, code?.v2);
-    return { ...configured, ...code, ...clientCertificate ? { clientCertificate } : {}, ...v2 ? { v2 } : {} };
+    // They are read after the top-level spread, as before.
+    return { ...configured, ...code,
+        ...configured?.clientCertificate || code?.clientCertificate
+            ? { clientCertificate: { ...configured?.clientCertificate, ...code?.clientCertificate } } : {},
+        ...configured?.v2 || code?.v2 ? { v2: { ...configured?.v2, ...code?.v2 } } : {} };
 }
 
 function exposeExceptionDetails(configured: ArcSettings | undefined, code: CodeOptions, environment: string | undefined): boolean {
@@ -100,7 +102,8 @@ export class ArcApplication extends FetchArcApplication {
     async start(options?: ArcNodeRunOptions): Promise<void> {
         if (this.#disposed) throw new Error('Arc application is disposed');
         if (this.#listener) throw new Error('Arc application is already running');
-        const listener = await runArc(this.server, listenerOptionsFor(this.server.options.hosting?.applicationUrl, options));
+        const listenerOptions = listenerOptionsFor(this.server.options.hosting?.applicationUrl, options);
+        const listener = await runArc(this.server, listenerOptions);
         if (this.#disposed) {
             await listener.close();
             throw new Error('Arc application is disposed');
