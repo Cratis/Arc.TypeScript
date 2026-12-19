@@ -12,8 +12,9 @@ import type { MongoPageFindOptions } from './MongoPageFindOptions.js';
 type MongoSort = MongoPageFindOptions<Document>['sort'];
 type PageRead<T extends Document> = { request: PageRequest; options: MongoPageFindOptions<T> | undefined; rejectUnpaged: boolean };
 type PageSource<T extends Document> = { collection: Collection<T>; overlay: MongoReadModelOverlay | undefined; filter: Filter<T> };
-type PageOptions = { countOptions: CountDocumentsOptions & { signal: AbortSignal }; aggregation: { signal: AbortSignal; collation?: Document; maxTimeMS?: number } };
-type PageQuery<T extends Document> = PageRead<T> & { sort: MongoSort; aggregation: PageOptions['aggregation'] };
+type AggregationOptions = { signal: AbortSignal; collation?: Document; maxTimeMS?: number };
+type PageOptions = { countOptions: CountDocumentsOptions & { signal: AbortSignal }; collation?: Document; maxTimeMS?: number };
+type PageQuery<T extends Document> = PageRead<T> & { sort: MongoSort; aggregation: AggregationOptions };
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
@@ -27,10 +28,10 @@ const isPrimitiveIdentity = (id: unknown): boolean =>
     typeof id === 'string' || typeof id === 'boolean' || typeof id === 'bigint' || isFiniteNumber(id);
 
 // Each check reads the request in the order of the original single condition, short-circuiting the same way.
-const hasValidPage = (request: PageRequest): boolean => Number.isSafeInteger(request.page) && request.page >= 0;
-const hasValidPageSize = (request: PageRequest): boolean => Number.isSafeInteger(request.pageSize) && request.pageSize > 0;
-const hasSafeOffset = (request: PageRequest): boolean => Number.isSafeInteger(request.page * request.pageSize);
-const isValidPageRequest = (request: PageRequest): boolean => hasValidPage(request) && hasValidPageSize(request) && hasSafeOffset(request);
+const rejectsPage = (request: PageRequest): boolean => !Number.isSafeInteger(request.page) || request.page < 0;
+const rejectsPageSize = (request: PageRequest): boolean => !Number.isSafeInteger(request.pageSize) || request.pageSize <= 0;
+const rejectsOffset = (request: PageRequest): boolean => !Number.isSafeInteger(request.page * request.pageSize);
+const isInvalidPageRequest = (request: PageRequest): boolean => rejectsPage(request) || rejectsPageSize(request) || rejectsOffset(request);
 
 function isPlainObject(value: unknown): value is object {
     if (typeof value !== 'object' || value === null) return false;
@@ -61,13 +62,17 @@ function sortFor(sorting: SortRequest | undefined, findOptions: { sort?: MongoSo
         ...Object.fromEntries(Object.entries(findOptions?.sort ?? {}).filter(([field]) => field !== sorting.field)) };
 }
 
-/** Read the count and aggregation options once, before the overlay exists, and reuse them for both calls. */
+/** Read the caller's count options once, before the overlay exists; aggregation options are built from them afterwards. */
 function pageOptionsFor(context: ExecutionContext, options: MongoPageFindOptions<Document> | undefined): PageOptions {
     const { collation, hint, session, readPreference, readConcern, maxTimeMS, comment } = options ?? {};
     // Driver 6.21 accepts signal in the aggregation cursor used by countDocuments, but omits it from CountDocumentsOptions.
     const countOptions = { collation, hint, session, readPreference, readConcern, maxTimeMS, comment, signal: context.signal };
-    return { countOptions, aggregation: { signal: context.signal, ...collation ? { collation } : {}, ...maxTimeMS ? { maxTimeMS } : {} } };
+    return { countOptions, collation, maxTimeMS };
 }
+
+/** Built after overlay creation: the signal is read at the same point as before, and one object serves count and items. */
+const aggregationOptions = (context: ExecutionContext, { collation, maxTimeMS }: PageOptions): AggregationOptions =>
+    ({ signal: context.signal, ...collation ? { collation } : {}, ...maxTimeMS ? { maxTimeMS } : {} });
 
 /**
  * Read-only access to an application-owned collection in an explicitly resolved tenant database. Work in a rehearsal reads
@@ -164,7 +169,7 @@ export class MongoReadModels<T extends Document, I> {
 
     /** Validate the page and return the caller's sort, read once. */
     private validatedSort(request: PageRequest, options: MongoPageFindOptions<T> | undefined): MongoSort {
-        if (!isValidPageRequest(request))
+        if (isInvalidPageRequest(request))
             throw new RangeError('Paging requires a nonnegative page and positive pageSize within safe integer bounds');
         if (request.pageSize > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize);
         this.rejectProjection(options);
@@ -177,11 +182,12 @@ export class MongoReadModels<T extends Document, I> {
         const orderedSort = withIdTiebreaker(this.validatedSort(request, options));
         const collection = this.collection(context);
         const filter = this.options.filterFor(input, context);
-        const { countOptions, aggregation } = pageOptionsFor(context, options);
+        const pageOptions = pageOptionsFor(context, options);
         const overlay = this.overlay(context, collection);
+        const aggregation = aggregationOptions(context, pageOptions);
         const totalItems = overlay
             ? Number((await overlay.aggregate([{ $match: filter }, { $count: 'total' }], aggregation))[0]?.total ?? 0)
-            : await collection.countDocuments(filter, countOptions);
+            : await collection.countDocuments(filter, pageOptions.countOptions);
         if (rejectUnpaged && totalItems > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
         const items = await this.pageItems(context, { collection, overlay, filter },
             { request, options, rejectUnpaged, sort: orderedSort, aggregation });
