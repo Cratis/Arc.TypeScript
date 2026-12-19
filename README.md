@@ -1,4 +1,4 @@
-# Arc for TypeScript
+# Cratis Arc for TypeScript
 
 **The [Arc](https://github.com/Cratis/Arc) CQRS server for TypeScript: define commands and queries and serve them over the same HTTP contract as Arc on .NET.**
 
