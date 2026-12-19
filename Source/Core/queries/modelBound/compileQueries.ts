@@ -11,6 +11,7 @@ import { validateGeneratedReturn } from '../../reflection/validateGeneratedRetur
 import type { ClassType } from '../../reflection/ClassType.js';
 import type { Parameter } from './Parameter.js';
 import type { ParameterService } from './ParameterService.js';
+import type { ParameterArgument } from './ParameterArgument.js';
 import type { ArtifactMetadata } from '../../reflection/ArtifactMetadata.js';
 import type { Authorization } from '../../authorization/Authorization.js';
 import type { WireType } from '../../reflection/WireType.js';
@@ -58,13 +59,18 @@ function inputFor(type: ClassType, name: string, parameters: readonly Parameter[
 } {
     const names = new Set<string>();
     const shape: Record<string, z.ZodType> = {};
-    for (const parameter of argumentsOnly(parameters)) {
+    const services: ServiceIdentifier<unknown>[] = [];
+    const addArgument = (parameter: ParameterArgument) => {
         const folded = parameter.name.toLowerCase();
         if (names.has(folded)) throw new Error(`Ambiguous query argument: ${type.name}.${name}.${parameter.name}`);
         names.add(folded);
         shape[parameter.name] = schemaFor(parameter.type, { optional: parameter.optional }, parameter.element);
+    };
+    // One traversal in declaration order: services and arguments are read interleaved.
+    for (const parameter of parameters) {
+        if (parameter.kind === 'service' && !parameter.optional) services.push(parameter.token);
+        else if (parameter.kind === 'argument') addArgument(parameter);
     }
-    const services = parameters.flatMap(parameter => parameter.kind === 'service' && !parameter.optional ? [parameter.token] : []);
     return { shape, services };
 }
 
@@ -127,14 +133,8 @@ function isStream(value: unknown): value is object {
     return 'subscribe' in value && typeof value.subscribe === 'function';
 }
 
-async function rejectSnapshotStream(type: ClassType, name: string, value: object): Promise<never> {
-    const rejection = new SnapshotStreamError(`Snapshot query ${type.name}.${name} returned an observable`, value);
-    try { if (!isServiceInstance(currentServices().registry, value)) await releaseSnapshotStream(value); }
-    catch (error) {
-        throw new AggregateError([rejection, error], `${rejection.message}; stream cleanup failed: ${String(error)}`, { cause: error });
-    }
-    throw rejection;
-}
+const cleanupFailure = (rejection: SnapshotStreamError, error: unknown) =>
+    new AggregateError([rejection, error], `${rejection.message}; stream cleanup failed: ${String(error)}`, { cause: error });
 
 type QueryTarget = { type: ClassType; name: string; method: QueryMethod; parameters: readonly Parameter[] };
 
@@ -156,7 +156,13 @@ function snapshotPerformerFor(target: QueryTarget, declaration: QueryMetadata) {
     const perform = performerFor(target);
     return async (input: unknown, context: ExecutionContext, options: QueryOptions): Promise<unknown> => {
         const value = await perform(input, context, options);
-        if (isStream(value)) await rejectSnapshotStream(target.type, target.name, value);
+        if (isStream(value)) {
+            // Await cleanup and throw here; an extra async hop would delay the rejection callers observe.
+            const rejection = new SnapshotStreamError(`Snapshot query ${target.type.name}.${target.name} returned an observable`, value);
+            try { if (!isServiceInstance(currentServices().registry, value)) await releaseSnapshotStream(value); }
+            catch (error) { throw cleanupFailure(rejection, error); }
+            throw rejection;
+        }
         validateGeneratedReturn(`${target.type.name}.${target.name}`, declaration.result, value);
         return value;
     };

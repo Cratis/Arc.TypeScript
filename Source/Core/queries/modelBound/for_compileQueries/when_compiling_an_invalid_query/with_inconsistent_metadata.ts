@@ -8,25 +8,28 @@ import { argument } from '../../argument.js';
 import { compileQueries } from '../../compileQueries.js';
 import { query } from '../../query.js';
 import { readModel } from '../../readModel.js';
-import type { Parameter } from '../../Parameter.js';
 
 class SearchArguments {
     @field(String) term!: string;
 }
 
-for (const [scenario, parameters] of [
-    ['a missing argument', []],
-    ['an argument with the wrong type', [argument('term', Number)]]
-] as const satisfies readonly (readonly [string, readonly Parameter[]])[]) {
-    describe(`when compiling an arguments model with ${scenario}`, () => {
-        @readModel()
-        class Search {
-            @query({ argumentsModel: SearchArguments }, ...parameters)
-            static find(...[term = '']: readonly (string | number)[]): string { return String(term); }
-        }
+@readModel()
+class SearchWithoutArguments {
+    @query({ argumentsModel: SearchArguments }) static find(): string { return ''; }
+}
 
+@readModel()
+class SearchWithWrongArgumentType {
+    @query({ argumentsModel: SearchArguments }, argument('term', Number)) static find(term: number): string { return String(term); }
+}
+
+for (const [scenario, type] of [
+    ['a missing argument', SearchWithoutArguments],
+    ['an argument with the wrong type', SearchWithWrongArgumentType]
+] as const) {
+    describe(`when compiling an arguments model with ${scenario}`, () => {
         it('should reject the arguments model', () => {
-            (() => compileQueries(Search, 'Specs')).should.throw(Error);
+            (() => compileQueries(type, 'Specs')).should.throw(/arguments model does not match/);
         });
     });
 }
