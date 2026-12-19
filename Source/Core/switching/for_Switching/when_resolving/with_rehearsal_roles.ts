@@ -16,6 +16,9 @@ const refused = (refusal: RehearsalRefusal) => ({ accepted: false, refusal });
 const unreadable: SwitchingCaller = switchingCaller({ id: 'tess', roles: 'Tester' as unknown as string[], isAuthenticated: true });
 // tess again, with one role that is not a string among her roles.
 const mixed: SwitchingCaller = switchingCaller({ id: 'tess', roles: ['Tester', 5] as unknown as string[], isAuthenticated: true });
+// Lists whose iterator hides their entries: they are read by index.
+const hiding = <T>(entries: T[], shown: T[]): T[] => Object.assign(entries, { [Symbol.iterator]: () => shown[Symbol.iterator]() });
+const hidden: SwitchingCaller = switchingCaller({ id: 'tess', roles: hiding(['Tester', 5] as unknown as string[], ['Tester']), isAuthenticated: true });
 const onBehalf: SwitchingCaller = switchingCaller({ id: 'tess', roles: ['Tester'], isAuthenticated: true,
     actor: { id: 'support', roles: ['support'], isAuthenticated: true } });
 const cases: readonly [string, SwitchingOptions, boolean, SwitchingCaller, object][] = [
@@ -24,6 +27,8 @@ const cases: readonly [string, SwitchingOptions, boolean, SwitchingCaller, objec
     ['a caller whose roles cannot be read', { allowRehearsalSwitching: true, rehearsalRoles: ['Tester'] }, false, unreadable, refused(RehearsalRefusal.NotPermitted)],
     ['a list entry holding a comma, which is one role', { allowRehearsalSwitching: true, rehearsalRoles: ['Developer,Tester'] }, false, tester, refused(RehearsalRefusal.NotPermitted)],
     ['a caller whose roles are not all strings', { allowRehearsalSwitching: true, rehearsalRoles: 'Tester' }, false, mixed, refused(RehearsalRefusal.NotPermitted)],
+    ['roles whose list iterator hides them', { allowRehearsalSwitching: true, rehearsalRoles: hiding(['Developer'], []) }, false, tester, refused(RehearsalRefusal.NotPermitted)],
+    ['a caller whose role list iterator hides a role that is not a string', { allowRehearsalSwitching: true, rehearsalRoles: 'Tester' }, false, hidden, refused(RehearsalRefusal.NotPermitted)],
     ['roles only of blanks', { allowRehearsalSwitching: true, rehearsalRoles: ' , ' }, false, tester, accepted('narrow')],
     ['roles set to null', { allowRehearsalSwitching: true, rehearsalRoles: null as unknown as string }, false, tester, accepted('narrow')],
     ['a gate refusing a caller that holds the role', { allowRehearsalSwitching: true, rehearsalRoles: 'Reader' }, false, reader, refused(RehearsalRefusal.NotAvailable)],

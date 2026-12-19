@@ -13,10 +13,23 @@ export const deprecatedOverrideSettingsWarning = 'Deprecated rehearsal override 
  */
 function entriesOf(value: unknown): string[] | undefined {
     if (typeof value === 'string') return value.split(',');
-    if (!Array.isArray(value)) return undefined;
-    // Array.from turns a hole into undefined, so a sparse list is refused rather than read with gaps.
-    const entries: unknown[] = Array.from(value as unknown[]);
-    return entries.every(entry => typeof entry === 'string') ? entries as string[] : undefined;
+    return Array.isArray(value) ? ownStrings(value as unknown[]) : undefined;
+}
+
+/**
+ * The own indexed entries of a list when every one is a string. Read by index rather than through the list's iterator,
+ * which a list can replace; a hole or an entry of another type gives undefined.
+ */
+function ownStrings(list: readonly unknown[]): string[] | undefined {
+    const length = list.length;
+    const entries: string[] = [];
+    for (let index = 0; index < length; index++) {
+        if (!Object.hasOwn(list, index)) return undefined;
+        const entry = list[index];
+        if (typeof entry !== 'string') return undefined;
+        entries.push(entry);
+    }
+    return entries;
 }
 
 /**
@@ -36,9 +49,8 @@ export function rehearsalRolesOf(value: unknown): readonly string[] | undefined 
 export function holdsAnyRole(principal: Principal | undefined, roles: readonly string[]): boolean {
     try {
         const held: unknown = principal?.roles;
-        if (!Array.isArray(held)) return false;
-        const read: unknown[] = Array.from(held as unknown[]);
-        return read.every(role => typeof role === 'string') && (read as string[]).some(role => roles.includes(role));
+        const read = Array.isArray(held) ? ownStrings(held as unknown[]) : undefined;
+        return read !== undefined && read.some(role => roles.includes(role));
     } catch {
         return false;
     }

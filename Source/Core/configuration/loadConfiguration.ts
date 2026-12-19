@@ -42,11 +42,12 @@ const indexed = (value: unknown): unknown => {
 const unsetWhenNull = (value: unknown): unknown => value === null ? undefined
     : value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0 ? value : indexed(value);
 const roleList = z.preprocess(unsetWhenNull, z.union([z.string(), z.array(z.string())]).optional());
-// OverridePermission grants nothing: a value of another type is kept as one Switching reports as unreadable, never fatal.
-const inertSetting = z.preprocess(value => value === null || value === undefined ? undefined : typeof value === 'string' ? value : String(value),
-    z.string().optional());
+// OverridePermission and OverrideRoles grant nothing: whatever they hold is passed on untouched, never coerced or refused,
+// and the startup report reads it as an unknown value, reporting what it cannot read.
+const inertPermission = z.preprocess(value => value === null ? undefined : value, z.custom<string>().optional());
+const inertRoles = z.preprocess(unsetWhenNull, z.custom<string | string[]>().optional());
 const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional(),
-    rehearsalRoles: roleList, overrideRoles: roleList, overridePermission: inertSetting });
+    rehearsalRoles: roleList, overrideRoles: inertRoles, overridePermission: inertPermission });
 const clientCertificate = z.object({ required: boolean.optional(), trustedCertificateAuthoritiesPath: z.string().optional(),
     allowedDnsNames: z.preprocess(indexed, z.array(z.string())).optional(), reloadIntervalSeconds: integer(5).optional() });
 const forwardedIdentityV2 = z.object({ audience: z.string().optional(), realmIssuer: z.string().optional(),
