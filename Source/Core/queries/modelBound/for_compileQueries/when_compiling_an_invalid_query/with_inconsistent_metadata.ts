@@ -63,6 +63,7 @@ describe('when compiling a query requiring both anonymous and authenticated acce
 
 @readModel()
 class UnboundParameters {
+    // @ts-expect-error The method takes more parameters than the query declares, which is what the spec rejects.
     @query(argument('id', String)) static find(id: string, other: string): string { return id + other; }
 }
 
