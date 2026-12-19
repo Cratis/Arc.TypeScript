@@ -22,7 +22,8 @@
     "cratis/specifications/typescript",
     "cratis/review",
     "cratis/language/typescript",
-    "cratis/cli"
+    "cratis/cli",
+    "cratis/direct"
   ],
   "languages": [
     "typescript",
