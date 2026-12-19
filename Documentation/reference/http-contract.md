@@ -17,7 +17,10 @@ The language-neutral [Arc HTTP contract](/arc/http-contract/) is the specificati
 | `/.cratis/queries/sse`, `/.cratis/queries/sse/subscribe`, `/.cratis/queries/sse/unsubscribe` | GET, and authenticated POST | Multiplexed SSE stream and its caller-bound controls |
 | `/.cratis/commands`, `/.cratis/queries` | GET | Command and query metadata with input JSON Schema |
 | `/.cratis/identity-details/schema` | GET | Identity details JSON Schema, or `{}` |
+| `/.cratis/authorization` | GET | The declared roles and the roles, policies and anonymity of every command and query; see [Authorization introspection](../introspection/authorization.md) |
+| `/.cratis/context` | GET | How a development tool presents the selected tenant and user: `tenantHeader`, `replaceIdentityHeaders` and `headers`; see [Development users and tenants](../identity/development-users-and-tenants.md#tell-the-tool-which-headers-to-send) |
 | `/.cratis/me` | GET, when an identity details provider exists | 401 anonymous, 403 provider denied, 200 identity JSON, with `rehearsal` and `switching`, and a display cookie |
+| `/.cratis/availability` | GET, when availability is configured | Observable query listing what is not available to the caller; `?part=` and `?arguments=` ask about one part; see [Availability](../availability.md) |
 | `/.cratis/rehearsals` | GET | The declared [rehearsals](../rehearsals.md) and their presets |
 | `/.cratis/availability/model` | GET, when availability is configured | The request's availability overrides and the entries they are encoded against |
 | `/.cratis/rehearsals/selectable` | GET, when switching is offered | The rehearsals and override permission AuthProxy may confirm for the authenticated caller |
@@ -25,9 +28,9 @@ The language-neutral [Arc HTTP contract](/arc/http-contract/) is the specificati
 | `/.cratis/queries/health` | GET and `QUERY`, when enabled | Caller-scoped hub health; requires authentication |
 | `/openapi.json` | GET | OpenAPI 3.1 document |
 
-The catalogs, identity schema, users, tenants, and `/openapi.json` are anonymous only in Development by default. Elsewhere they run the configured authentication handlers and require an authenticated principal (401 anonymous, 403 missing a configured role). Without authentication they are unmapped; explicitly requiring it without handlers fails startup. See [Discovery access](../introspection/index.md#production-access) for environment detection, roles, and the anonymous opt-out. Methods that reach Arc but are not accepted answer 405 with an `Allow` header. Route shapes are explained in [Endpoint mapping](../core/endpoint-mapping.md).
+The catalogs, authorization manifest, identity schema, users, tenants, context, and `/openapi.json` are anonymous only in Development by default. Elsewhere they run the configured authentication handlers and require an authenticated principal (401 anonymous, 403 missing a configured role). Without authentication they are unmapped; explicitly requiring it without handlers fails startup. See [Discovery access](../introspection/index.md#production-access) for environment detection, roles, and the anonymous opt-out. Methods that reach Arc but are not accepted answer 405 with an `Allow` header. Route shapes are explained in [Endpoint mapping](../core/endpoint-mapping.md).
 
-`introspection.enabled` defaults to `true`. Setting it to `false` (Node configuration: `Cratis:Arc:Introspection:Enabled`) leaves `/.cratis/commands`, `/.cratis/queries`, and `/openapi.json` unmapped in every environment, normally returning 404. Identity discovery and in-process `openApi()` / `exportClientManifest` are unchanged. See [Turn discovery off](../introspection/index.md#turn-discovery-off), including the authentication-warning interaction and TypeScript's extension of the switch to HTTP OpenAPI.
+`introspection.enabled` defaults to `true`. Setting it to `false` (Node configuration: `Cratis:Arc:Introspection:Enabled`) leaves `/.cratis/commands`, `/.cratis/queries`, `/.cratis/authorization`, and `/openapi.json` unmapped in every environment, normally returning 404. Identity discovery and in-process `openApi()` / `exportClientManifest` are unchanged. See [Turn discovery off](../introspection/index.md#turn-discovery-off), including the authentication-warning interaction and TypeScript's extension of the switch to HTTP OpenAPI.
 
 ## Headers
 
