@@ -24,6 +24,16 @@ export function isServiceInstance(registry: ServiceRegistry, value: object): boo
     return serviceInstances.get(registry)?.has(value) ?? false;
 }
 
+function isInvalidServiceToken(token: ServiceToken<unknown> | undefined): boolean {
+    return !token || typeof token.key !== 'symbol' || typeof token.name !== 'string';
+}
+function isShutdownParticipant(participant: ShutdownParticipant): boolean {
+    return !!participant && typeof participant.stop === 'function' && typeof participant.drain === 'function';
+}
+function isReference(value: unknown): boolean {
+    return typeof value === 'object' || typeof value === 'function';
+}
+
 /** Owns registrations and singleton instances. Dispose when the host shuts down. */
 export class ServiceRegistry {
     readonly #registrations = new Map<symbol, ServiceRegistration<unknown>>();
@@ -49,7 +59,7 @@ export class ServiceRegistry {
         for (const entry of registrations) {
             const token = normalizeServiceToken(entry.token);
             const registration = { ...entry, token, dependencies: entry.dependencies?.map(normalizeServiceToken) };
-            if (!registration.token || typeof registration.token.key !== 'symbol' || typeof registration.token.name !== 'string')
+            if (isInvalidServiceToken(registration.token))
                 throw new ServiceDependencyError('Invalid service token');
             if (this.#registrations.has(registration.token.key)) throw new ServiceDependencyError(`Duplicate service: ${registration.token.name}`);
             if (![ServiceLifetime.Singleton, ServiceLifetime.Scoped, ServiceLifetime.Transient].includes(registration.lifetime) ||
@@ -82,7 +92,7 @@ export class ServiceRegistry {
      */
     addShutdownParticipant(participant: ShutdownParticipant): () => void {
         this.assertLive();
-        if (!participant || typeof participant.stop !== 'function' || typeof participant.drain !== 'function')
+        if (!isShutdownParticipant(participant))
             throw new ServiceDependencyError('Invalid shutdown participant');
         this.assertLive();
         if (this.#frozenParticipants) throw new ServiceDependencyError('Service registry is disposed');
@@ -137,13 +147,16 @@ export class ServiceRegistry {
         void task.then(release, release);
         return task;
     }
+    #isForeignOwner(owner: ServiceScope | null | undefined, scope: ServiceScope): boolean {
+        return !!owner && owner !== scope && owner !== this.#singletons;
+    }
     /** Caller instances and previously owned objects cannot become owned by an alias factory. */
     claim(value: unknown, scope: ServiceScope, token: ServiceToken<unknown>): boolean {
-        if (typeof value !== 'object' && typeof value !== 'function') return false;
+        if (!isReference(value)) return false;
         const object = value as object;
         if (this.#owners.has(object)) {
             const owner = this.#owners.get(object);
-            if (owner && owner !== scope && owner !== this.#singletons)
+            if (this.#isForeignOwner(owner, scope))
                 throw new ServiceDependencyError(`Conflicting service ownership: ${token.name}`);
             return false;
         }
@@ -177,7 +190,7 @@ export class ServiceRegistry {
     /** @internal Retrieve a declaration without constructing its service. */
     registration(identifier: ServiceIdentifier<unknown>): ServiceRegistration<unknown> {
         const token = normalizeServiceToken(identifier);
-        if (!token || typeof token.key !== 'symbol' || typeof token.name !== 'string')
+        if (isInvalidServiceToken(token))
             throw new ServiceDependencyError('Invalid service token');
         const registration = this.#registrations.get(token.key);
         if (!registration) throw new ServiceDependencyError(`Missing service: ${token.name}`);
@@ -231,25 +244,28 @@ export class ServiceRegistry {
         const participants = this.#frozenParticipants!;
         // Without participants, run the original shutdown unchanged; only participants use the transaction.
         const completion = participants.length ? this.coordinatedShutdown(participants, executions, scopes) :
-            Promise.resolve().then(async () => {
-                const errors: unknown[] = [];
-                try {
-                    await Promise.allSettled(executions);
-                    for (const scope of scopes) {
-                        try { await closeServiceScope(scope); } catch (error) { errors.push(error); }
-                    }
-                    try { await closeServiceScope(this.#singletons); } catch (error) { errors.push(error); }
-                    // Factories have settled; background work returned by a singleton may now stop.
-                    this.#lifetime.abort();
-                    try { await disposeCreatedServices(this.#singletons); } catch (error) { errors.push(error); }
-                } finally {
-                    this.#state = ServiceRegistryState.Closed;
-                    this.#waits.clear();
-                }
-                if (errors.length) throw new AggregateError(errors, 'Service registry disposal failed');
-            });
+            this.plainShutdown(executions, scopes);
         this.#closing = completion;
         return completion;
+    }
+    private plainShutdown(executions: readonly Promise<void>[], scopes: readonly ServiceScope[]): Promise<void> {
+        return Promise.resolve().then(async () => {
+            const errors: unknown[] = [];
+            try {
+                await Promise.allSettled(executions);
+                for (const scope of scopes) {
+                    try { await closeServiceScope(scope); } catch (error) { errors.push(error); }
+                }
+                try { await closeServiceScope(this.#singletons); } catch (error) { errors.push(error); }
+                // Factories have settled; background work returned by a singleton may now stop.
+                this.#lifetime.abort();
+                try { await disposeCreatedServices(this.#singletons); } catch (error) { errors.push(error); }
+            } finally {
+                this.#state = ServiceRegistryState.Closed;
+                this.#waits.clear();
+            }
+            if (errors.length) throw new AggregateError(errors, 'Service registry disposal failed');
+        });
     }
     private coordinatedShutdown(participants: readonly ShutdownParticipant[], executions: readonly Promise<void>[],
         scopes: readonly ServiceScope[]): Promise<void> {
@@ -264,7 +280,7 @@ export class ServiceRegistry {
             const record = (error: unknown): void => {
                 let repeated = false;
                 const leaves = (value: unknown): unknown[] => {
-                    const reference = value !== null && (typeof value === 'object' || typeof value === 'function');
+                    const reference = value !== null && isReference(value);
                     if (reference && reported.has(value)) { repeated = true; return []; }
                     if (reference) reported.add(value);
                     return value instanceof AggregateError && value.errors.length ? value.errors.flatMap(leaves) : [value];
