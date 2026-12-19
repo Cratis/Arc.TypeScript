@@ -26,9 +26,9 @@ import { Switching } from '../switching/Switching.js';
 
 const kebab = (value: string): string => value.replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2').replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
 
-function explicitRoute(path: string): string {
-    if (!/^\/(?!\/)[a-zA-Z0-9/_-]+\/?$/.test(path) || path.includes('..')) throw new Error('Unsafe Arc path');
-    return path.replace(/\/$/, '') || '/';
+function explicitRoute(operation: { path?: string }): string {
+    if (!/^\/(?!\/)[a-zA-Z0-9/_-]+\/?$/.test(operation.path!) || operation.path!.includes('..')) throw new Error('Unsafe Arc path');
+    return operation.path!.replace(/\/$/, '') || '/';
 }
 
 /** Resolve the HTTP path shared by model-bound operations and generated clients; explicit paths take precedence. */
@@ -36,7 +36,7 @@ export function routeFor(operation: { namespace?: string; routeNamespace?: strin
     const location = operation.routeNamespace ?? operation.namespace;
     const segments = location ? location.split('.') : [];
     for (const segment of [...segments, operation.name]) if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(segment)) throw new Error('Unsafe Arc name');
-    if (operation.path) return explicitRoute(operation.path);
+    if (operation.path) return explicitRoute(operation);
     return '/' + [prefix, ...segments.slice(skip).map(kebab), ...(includeName ? [kebab(operation.name)] : [])].filter(Boolean).join('/');
 }
 /** Keep the operation name unless omission was requested and the route namespace is unambiguous. */
