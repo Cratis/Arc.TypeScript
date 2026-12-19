@@ -34,10 +34,11 @@ function querySchema(schema: z.ZodType): Record<string, unknown> {
         .filter(([, field]) => !field.safeParse(undefined).success).map(([name]) => name);
     return json;
 }
-function invalidInputResult(schema: z.ZodType, input: unknown, context: ExecutionContext, error: z.ZodError): QueryResult {
+function invalidInputResult(definition: { readonly schema: z.ZodType }, input: unknown, context: ExecutionContext,
+    parsed: { readonly error: z.ZodError }): QueryResult {
     const findings = malformed(context);
     const validationResults = hasLocalization(context)
-        ? [describeInvalidInput(findings[0]!, schema, input, error.issues, false)] : findings;
+        ? [describeInvalidInput(findings[0]!, definition.schema, input, parsed.error.issues, false)] : findings;
     return queryResult(context, { validationResults });
 }
 
@@ -82,7 +83,7 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                 const admission = await runQueryFilters(filterContext, serverOptions, true);
                 if (!admission.isSuccess) return admission;
                 if (!parsed.success) {
-                    return invalidInputResult(definition.schema, input, context, parsed.error);
+                    return invalidInputResult(definition, input, context, parsed);
                 }
                 const value = parsed.data;
                 const filtered = await runQueryFilters(filterContext, serverOptions, false);
