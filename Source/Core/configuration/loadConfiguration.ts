@@ -30,7 +30,6 @@ const query = z.object({ keepAliveIntervalMs: interval.optional(),
     observableShutdownTimeoutMs: integer(1).optional(), enableObservableHealth: boolean.optional() });
 const hosting = z.object({ applicationUrl: z.string().min(1).optional(), maxBodyBytes: integer(1).optional() });
 const introspection = z.object({ enabled: boolean.optional(), requireAuthentication: boolean.optional(), roles: z.string().optional() });
-const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional() });
 // Environment variables bind an array as a section keyed by index (`Keys__0__KeyId`).
 const indexed = (value: unknown): unknown => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -38,6 +37,11 @@ const indexed = (value: unknown): unknown => {
     if (!entries.every(([key]) => /^(0|[1-9]\d*)$/.test(key))) return value;
     return entries.sort(([left], [right]) => Number(left) - Number(right)).map(([, item]) => item);
 };
+// The deprecated role settings: a comma-separated string or a list, null meaning not set. A value of another shape fails.
+const unsetWhenNull = (value: unknown): unknown => value === null ? undefined : indexed(value);
+const roleList = z.preprocess(unsetWhenNull, z.union([z.string(), z.array(z.string())]).optional());
+const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional(),
+    rehearsalRoles: roleList, overrideRoles: roleList, overridePermission: z.preprocess(unsetWhenNull, z.string().optional()) });
 const clientCertificate = z.object({ required: boolean.optional(), trustedCertificateAuthoritiesPath: z.string().optional(),
     allowedDnsNames: z.preprocess(indexed, z.array(z.string())).optional(), reloadIntervalSeconds: integer(5).optional() });
 const forwardedIdentityV2 = z.object({ audience: z.string().optional(), realmIssuer: z.string().optional(),
@@ -71,7 +75,8 @@ const names: Record<string, string> = {
     connectionstring: 'connectionString', eventstore: 'eventStore', server: 'server', database: 'database',
     development: 'development', exposeexceptiondetails: 'exposeExceptionDetails', correlationid: 'correlationId',
     introspection: 'introspection', enabled: 'enabled', switching: 'switching', allowtenantswitching: 'allowTenantSwitching',
-    allowrehearsalswitching: 'allowRehearsalSwitching', requireauthentication: 'requireAuthentication', roles: 'roles',
+    allowrehearsalswitching: 'allowRehearsalSwitching', rehearsalroles: 'rehearsalRoles', overridepermission: 'overridePermission',
+    overrideroles: 'overrideRoles', requireauthentication: 'requireAuthentication', roles: 'roles',
     forwardedidentity: 'forwardedIdentity', audience: 'audience', keys: 'keys', keyid: 'keyId', secretbase64: 'secretBase64',
     onbehalfof: 'onBehalfOf', issuer: 'issuer', service: 'service', clockskewseconds: 'clockSkewSeconds', signingkeys: 'signingKeys',
     publickeypem: 'publicKeyPem', clientcertificate: 'clientCertificate', trustedcertificateauthoritiespath: 'trustedCertificateAuthoritiesPath',
