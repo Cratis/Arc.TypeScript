@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { z } from 'zod';
+import type { ExecutionContext } from '../execution/ExecutionContext.js';
 import type { ArcOptions } from '../ArcOptions.js';
 import type { QueryDefinition } from './QueryDefinition.js';
 import type { QueryResult } from './QueryResult.js';
@@ -33,6 +34,33 @@ function querySchema(schema: z.ZodType): Record<string, unknown> {
         .filter(([, field]) => !field.safeParse(undefined).success).map(([name]) => name);
     return json;
 }
+function invalidInputResult(definition: { readonly schema: z.ZodType }, input: unknown, context: ExecutionContext,
+    parsed: { readonly error: z.ZodError }): QueryResult {
+    const findings = malformed(context);
+    const validationResults = hasLocalization(context)
+        ? [describeInvalidInput(findings[0]!, definition.schema, input, parsed.error.issues, false)] : findings;
+    return queryResult(context, { validationResults });
+}
+
+function validationStageFailure(context: ExecutionContext, error: unknown): QueryResult {
+    if (context.signal.aborted) throw context.signal.reason ?? error;
+    const failure = queryResult(context, { validationResults: error instanceof ServiceDependencyError ? dependencyFailure(error) : validatorFailure() });
+    recordFailure(failure, error);
+    return failure;
+}
+
+function queryFailureResult(context: ExecutionContext, error: unknown): QueryResult {
+    if (error instanceof QueryPagingRequired) return queryResult(context, {
+        validationResults: [validation(error.message, ['Size'])]
+    });
+    if (error instanceof InvalidQuerySort) return queryResult(context, {
+        validationResults: [validation(error.message, ['sorting.field'])]
+    });
+    const failure = queryResult(context, { exceptionMessages: [String(error)], exceptionStackTrace: error instanceof Error ? error.stack ?? '' : '', ...(error instanceof ServiceDependencyError ? { validationResults: dependencyFailure(error) } : {}) });
+    recordFailure(failure, error);
+    return failure;
+}
+
 export function queryOperation<S extends z.ZodType, T>(definition: QueryDefinition<S, T>, route: string,
     observable = false, serverOptions: ArcOptions = {}): Operation {
     const operationName = fullyQualifiedName(definition);
@@ -55,10 +83,7 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                 const admission = await runQueryFilters(filterContext, serverOptions, true);
                 if (!admission.isSuccess) return admission;
                 if (!parsed.success) {
-                    const findings = malformed(context);
-                    const validationResults = hasLocalization(context)
-                        ? [describeInvalidInput(findings[0]!, definition.schema, input, parsed.error.issues, false)] : findings;
-                    return queryResult(context, { validationResults });
+                    return invalidInputResult(definition, input, context, parsed);
                 }
                 const value = parsed.data;
                 const filtered = await runQueryFilters(filterContext, serverOptions, false);
@@ -73,10 +98,7 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                             validate([definition.validate, ...(definition.filters ?? [])], value, context));
                     throwIfCanceled(context, 'Query canceled');
                 } catch (error) {
-                    if (context.signal.aborted) throw context.signal.reason ?? error;
-                    const failure = queryResult(context, { validationResults: error instanceof ServiceDependencyError ? dependencyFailure(error) : validatorFailure() });
-                    recordFailure(failure, error);
-                    return failure;
+                    return validationStageFailure(context, error);
                 }
                 if (issues.length) return queryResult(context, { validationResults: issues });
                 throwIfCanceled(context, 'Query canceled');
@@ -86,15 +108,7 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
                 throwIfCanceled(context, 'Query canceled');
                 return observable ? queryResult(context, { data }) : await renderQuery(definition, data, context, options, serverOptions);
             } catch (error) {
-                if (error instanceof QueryPagingRequired) return queryResult(context, {
-                    validationResults: [validation(error.message, ['Size'])]
-                });
-                if (error instanceof InvalidQuerySort) return queryResult(context, {
-                    validationResults: [validation(error.message, ['sorting.field'])]
-                });
-                const failure = queryResult(context, { exceptionMessages: [String(error)], exceptionStackTrace: error instanceof Error ? error.stack ?? '' : '', ...(error instanceof ServiceDependencyError ? { validationResults: dependencyFailure(error) } : {}) });
-                recordFailure(failure, error);
-                return failure;
+                return queryFailureResult(context, error);
             }
         }
     };
