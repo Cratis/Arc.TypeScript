@@ -10,31 +10,32 @@ import type { MongoReadModelsOptions } from './MongoReadModelsOptions.js';
 import type { MongoPageFindOptions } from './MongoPageFindOptions.js';
 
 type MongoSort = MongoPageFindOptions<Document>['sort'];
+type PageRead<T extends Document> = { request: PageRequest; options: MongoPageFindOptions<T> | undefined; rejectUnpaged: boolean };
+type PageSource<T extends Document> = { collection: Collection<T>; overlay: MongoReadModelOverlay | undefined; filter: Filter<T> };
+type PageOptions = { countOptions: CountDocumentsOptions & { signal: AbortSignal }; aggregation: { signal: AbortSignal; collation?: Document; maxTimeMS?: number } };
+type PageQuery<T extends Document> = PageRead<T> & { sort: MongoSort; aggregation: PageOptions['aggregation'] };
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /** The subject Chronicle stamped as __subject, otherwise a string or finite numeric _id. */
-function defaultSubject(document: Document): string | undefined {
-    const stored: unknown = document.__subject;
+function defaultSubject(stored: unknown, id: unknown): string | undefined {
     if (typeof stored === 'string' && stored) return stored;
-    const id: unknown = document._id;
     return typeof id === 'string' || isFiniteNumber(id) ? String(id) : undefined;
 }
 
 const isPrimitiveIdentity = (id: unknown): boolean =>
     typeof id === 'string' || typeof id === 'boolean' || typeof id === 'bigint' || isFiniteNumber(id);
 
-const isNonnegativeSafeInteger = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
-
-function isValidPageRequest({ page, pageSize }: PageRequest): boolean {
-    return isNonnegativeSafeInteger(page) && isNonnegativeSafeInteger(pageSize) && pageSize > 0 && Number.isSafeInteger(page * pageSize);
-}
+// Each check reads the request in the order of the original single condition, short-circuiting the same way.
+const hasValidPage = (request: PageRequest): boolean => Number.isSafeInteger(request.page) && request.page >= 0;
+const hasValidPageSize = (request: PageRequest): boolean => Number.isSafeInteger(request.pageSize) && request.pageSize > 0;
+const hasSafeOffset = (request: PageRequest): boolean => Number.isSafeInteger(request.page * request.pageSize);
+const isValidPageRequest = (request: PageRequest): boolean => hasValidPage(request) && hasValidPageSize(request) && hasSafeOffset(request);
 
 function isPlainObject(value: unknown): value is object {
     if (typeof value !== 'object' || value === null) return false;
     if (Array.isArray(value)) return false;
-    const prototype: unknown = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
+    return Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
 }
 
 const isSortEntry = ([field, direction]: [string, unknown]): boolean => Boolean(field) && (direction === 1 || direction === -1);
@@ -50,28 +51,28 @@ function rejectInvalidSort(sort: unknown): void {
 const withIdTiebreaker = (sort: MongoSort) =>
     ({ ...sort, ...(!sort || !Object.hasOwn(sort, '_id') ? { _id: 1 as const } : {}) });
 
-const isKnownDirection = (direction: SortDirection): boolean =>
-    direction === SortDirection.Ascending || direction === SortDirection.Descending;
+const isKnownDirection = (sorting: SortRequest): boolean =>
+    sorting.direction === SortDirection.Ascending || sorting.direction === SortDirection.Descending;
 
 /** Arc's sorting first, then the caller's remaining sort fields. */
-function sortFor(sorting: SortRequest | undefined, sort: MongoSort): MongoSort {
-    if (!sorting) return sort;
-    const direction = sorting.direction === SortDirection.Ascending ? 1 as const : -1 as const;
-    return { [sorting.field]: direction, ...Object.fromEntries(Object.entries(sort ?? {}).filter(([field]) => field !== sorting.field)) };
+function sortFor(sorting: SortRequest | undefined, findOptions: { sort?: MongoSort } | undefined): MongoSort {
+    if (!sorting) return findOptions?.sort;
+    return { [sorting.field]: sorting.direction === SortDirection.Ascending ? 1 as const : -1 as const,
+        ...Object.fromEntries(Object.entries(findOptions?.sort ?? {}).filter(([field]) => field !== sorting.field)) };
+}
+
+/** Read the count and aggregation options once, before the overlay exists, and reuse them for both calls. */
+function pageOptionsFor(context: ExecutionContext, options: MongoPageFindOptions<Document> | undefined): PageOptions {
+    const { collation, hint, session, readPreference, readConcern, maxTimeMS, comment } = options ?? {};
+    // Driver 6.21 accepts signal in the aggregation cursor used by countDocuments, but omits it from CountDocumentsOptions.
+    const countOptions = { collation, hint, session, readPreference, readConcern, maxTimeMS, comment, signal: context.signal };
+    return { countOptions, aggregation: { signal: context.signal, ...collation ? { collation } : {}, ...maxTimeMS ? { maxTimeMS } : {} } };
 }
 
 /**
  * Read-only access to an application-owned collection in an explicitly resolved tenant database. Work in a rehearsal reads
  * the rehearsal's documents on top of production's, through {@link MongoReadModelOverlay}.
  */
-type PageRead<T extends Document> = { request: PageRequest; options: MongoPageFindOptions<T> | undefined; rejectUnpaged: boolean };
-type PageSource<T extends Document> = { collection: Collection<T>; overlay: MongoReadModelOverlay | undefined; filter: Filter<T> };
-
-function aggregationOptions(context: ExecutionContext, options: { collation?: unknown; maxTimeMS?: number } | undefined) {
-    const { collation, maxTimeMS } = options ?? {};
-    return { signal: context.signal, ...collation ? { collation } : {}, ...maxTimeMS ? { maxTimeMS } : {} };
-}
-
 export class MongoReadModels<T extends Document, I> {
     private readonly maxPageSize: number;
     constructor(private readonly options: MongoReadModelsOptions<T, I>, private readonly collectionName: string) {
@@ -91,8 +92,10 @@ export class MongoReadModels<T extends Document, I> {
     private mark(context: ExecutionContext, document: WithId<T>): WithId<T> {
         const model = this.options.readModel;
         if (!model) return document;
+        const id: unknown = document._id;
         // Chronicle stamps the subject it encrypted with as __subject; the release checks any explicit subject against it.
-        const subject = this.options.subjectFor ? this.options.subjectFor(document) : defaultSubject(document);
+        const stored: unknown = (document as Document).__subject;
+        const subject = this.options.subjectFor ? this.options.subjectFor(document) : defaultSubject(stored, id);
         if (typeof subject !== 'string' || !subject)
             throw new Error(`Raw ${model.name} document has no subject; use a string __subject or _id, or subjectFor`);
         return markRawReadModelDocument(document, { model, tenantId: context.tenantId!, subject });
@@ -142,7 +145,7 @@ export class MongoReadModels<T extends Document, I> {
         findOptions?: MongoPageFindOptions<T>): Promise<QueryPage<WithId<T>>> {
         const sorting = options.sorting;
         if (sorting) this.rejectUnsortable(sorting);
-        const sort = sortFor(sorting, findOptions?.sort);
+        const sort = sortFor(sorting, findOptions);
         const page = await this.readPage(context, input, {
             request: options.paging ?? { page: 0, pageSize: this.maxPageSize }, options: { ...findOptions, sort }, rejectUnpaged: !options.paging
         });
@@ -150,7 +153,7 @@ export class MongoReadModels<T extends Document, I> {
     }
 
     private rejectUnsortable(sorting: SortRequest): void {
-        if (!isKnownDirection(sorting.direction)) throw new TypeError('MongoDB sorting direction must be asc or desc');
+        if (!isKnownDirection(sorting)) throw new TypeError('MongoDB sorting direction must be asc or desc');
         if (!this.options.sortableFields?.includes(sorting.field))
             throw new Error(`MongoDB sorting is not allowed for field: ${sorting.field}`);
     }
@@ -159,46 +162,39 @@ export class MongoReadModels<T extends Document, I> {
         return this.readPage(context, input, { request, options, rejectUnpaged: false });
     }
 
-    private rejectInvalidPage(request: PageRequest, options: MongoPageFindOptions<T> | undefined): void {
+    /** Validate the page and return the caller's sort, read once. */
+    private validatedSort(request: PageRequest, options: MongoPageFindOptions<T> | undefined): MongoSort {
         if (!isValidPageRequest(request))
             throw new RangeError('Paging requires a nonnegative page and positive pageSize within safe integer bounds');
         if (request.pageSize > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize);
         this.rejectProjection(options);
-        rejectInvalidSort(options?.sort);
+        const sort = options?.sort;
+        rejectInvalidSort(sort);
+        return sort;
     }
 
     private async readPage(context: ExecutionContext, input: I, { request, options, rejectUnpaged }: PageRead<T>): Promise<MongoPage<T>> {
-        this.rejectInvalidPage(request, options);
+        const orderedSort = withIdTiebreaker(this.validatedSort(request, options));
         const collection = this.collection(context);
         const filter = this.options.filterFor(input, context);
-        const source = { collection, overlay: this.overlay(context, collection), filter };
-        const totalItems = await this.count(context, source, options);
+        const { countOptions, aggregation } = pageOptionsFor(context, options);
+        const overlay = this.overlay(context, collection);
+        const totalItems = overlay
+            ? Number((await overlay.aggregate([{ $match: filter }, { $count: 'total' }], aggregation))[0]?.total ?? 0)
+            : await collection.countDocuments(filter, countOptions);
         if (rejectUnpaged && totalItems > this.maxPageSize) throw new QueryPagingRequired(this.maxPageSize, true);
-        const items = await this.pageItems(context, source, { request, options, rejectUnpaged });
+        const items = await this.pageItems(context, { collection, overlay, filter },
+            { request, options, rejectUnpaged, sort: orderedSort, aggregation });
         return { items: items.map(document => this.mark(context, document)), paging: { page: request.page, size: request.pageSize,
             totalItems, totalPages: Math.ceil(totalItems / request.pageSize) } };
     }
 
-    private async pageItems(context: ExecutionContext, { collection, overlay, filter }: PageSource<T>,
-        { request, options }: PageRead<T>): Promise<WithId<T>[]> {
-        const sort = withIdTiebreaker(options?.sort);
-        const skip = request.page * request.pageSize;
-        if (overlay) return await overlay.aggregate(queryStages(filter, { ...options, sort, skip, limit: request.pageSize }),
-            aggregationOptions(context, options)) as WithId<T>[];
-        return collection.find(filter, { ...options, sort, signal: context.signal }).skip(skip).limit(request.pageSize).toArray();
-    }
-
-    private async count(context: ExecutionContext, { collection, overlay, filter }: PageSource<T>,
-        options: MongoPageFindOptions<T> | undefined): Promise<number> {
-        if (overlay) {
-            const counted = await overlay.aggregate([{ $match: filter }, { $count: 'total' }], aggregationOptions(context, options));
-            return Number(counted[0]?.total ?? 0);
-        }
-        const { collation, hint, session, readPreference, readConcern, maxTimeMS, comment } = options ?? {};
-        // Driver 6.21 accepts signal in the aggregation cursor used by countDocuments, but omits it from CountDocumentsOptions.
-        const countOptions: CountDocumentsOptions & { signal: AbortSignal } = {
-            collation, hint, session, readPreference, readConcern, maxTimeMS, comment, signal: context.signal
-        };
-        return collection.countDocuments(filter, countOptions);
+    /** Returns the driver's promise unawaited so the caller's single await matches a direct driver call. */
+    private pageItems(context: ExecutionContext, { collection, overlay, filter }: PageSource<T>,
+        { request, options, sort, aggregation }: PageQuery<T>): Promise<WithId<T>[]> {
+        if (overlay) return overlay.aggregate(queryStages(filter, { ...options, sort, skip: request.page * request.pageSize,
+            limit: request.pageSize }), aggregation) as Promise<WithId<T>[]>;
+        return collection.find(filter, { ...options, sort, signal: context.signal })
+            .skip(request.page * request.pageSize).limit(request.pageSize).toArray();
     }
 }
