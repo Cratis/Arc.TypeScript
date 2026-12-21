@@ -19,7 +19,8 @@ const names = ['page_size', 'sort_by', 'wait_for_first_result', 'wait-for-first-
 function register(declare: () => unknown[], tenantParameter?: string): Error | undefined {
     @readModel()
     class Registered {
-        static run() { return 'x'; }
+        // The success cases declare 'who' at position 1, so the method names it there for the position check.
+        static run(who?: string) { return who ?? 'x'; }
     }
     try {
         const parameters = declare();
