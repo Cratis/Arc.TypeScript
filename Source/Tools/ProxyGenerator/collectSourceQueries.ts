@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import ts from 'typescript';
-import { ClientOperationKind } from '@cratis/arc.core';
+import { canonicalCallerIdentityKey, ClientOperationKind } from '@cratis/arc.core';
 import { annotation, roles, stringArgument } from './sourceAnnotations.js';
 import { identifier, isPackageSymbol, isTypeFrom, originalSymbol } from './sourceSymbols.js';
 import { queryResult } from './queryResult.js';
@@ -29,7 +29,7 @@ function callerIdentityPositions(member: ts.MethodDeclaration, explicit: readonl
         const named = item.arguments[0];
         if (!named || !ts.isStringLiteral(named)) return false;
         const actual = member.parameters[index]?.name.getText();
-        if (actual !== named.text) {
+        if (actual === undefined || canonicalCallerIdentityKey(actual) !== canonicalCallerIdentityKey(named.text)) {
             const line = member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
             throw new Error(`${path}:${line}: caller identity ${named.text} is declared at position ${index + 1}, ` +
                 `where the method has ${actual === undefined ? 'no parameter' : `parameter ${actual}`}; declarations are positional`);
