@@ -54,7 +54,9 @@ function methodParameterNames(type: ClassType, name: string, method: QueryMethod
 function assertCallerIdentityPositions(type: ClassType, name: string, parameters: readonly Parameter[],
     method: QueryMethod): void {
     if (!parameters.some(parameter => parameter.kind === 'callerIdentity')) return;
-    const names = methodParameterNames(type, name, method);
+    const read = methodParameterNames(type, name, method);
+    // A repeated name (or two spellings of one) binds the last position at runtime, so no position can be verified.
+    const names = read && new Set(read.map(canonicalKey)).size === read.length ? read : undefined;
     parameters.forEach((parameter, index) => {
         if (parameter.kind !== 'callerIdentity') return;
         const actualName = names?.[index];
