@@ -7,6 +7,7 @@ export { NodeArcApplicationBuilder as ArcApplicationBuilder } from './NodeArcApp
 export type { ArcBuilderIntegrationOptions } from './ArcBuilderIntegrationOptions.js';
 export type { ArcBuilderOptions } from './configuration/ArcBuilderOptions.js';
 export { discoveryFiles } from './reflection/discoveryFiles.js';
+export { canonicalKey as canonicalCallerIdentityKey } from './queries/callerIdentity.js';
 export { canonicalMetadataSignature } from './reflection/generatedMetadataSignature.js';
 export { optionalService } from './dependencyInjection/optionalService.js';
 export { readModelCollectionNameResolver } from './readModels/readModelCollectionNameResolver.js';

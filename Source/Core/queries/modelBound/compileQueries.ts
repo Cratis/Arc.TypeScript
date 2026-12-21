@@ -45,9 +45,8 @@ function assertStringSlots(type: ClassType, name: string, parameters: readonly P
 
 function methodParameterNames(type: ClassType, name: string, method: QueryMethod): readonly string[] | undefined {
     const member = Object.getOwnPropertyDescriptor(type, name);
-    // An arrow's source does not distinguish a class field from an arrow installed as a method.
-    // Public static fields are enumerable; only a non-enumerable method slot may use an arrow.
-    return member && member.value === method ? readParameterNames(method, !member.enumerable) : undefined;
+    // Public static fields are enumerable even when initialized with an ordinary function.
+    return member?.enumerable === false && member.value === method ? readParameterNames(method) : undefined;
 }
 
 /** Verify the method parameter for each positional caller-identity binding (`caller_id` and `callerId` are equivalent). */
@@ -55,7 +54,7 @@ function assertCallerIdentityPositions(type: ClassType, name: string, parameters
     method: QueryMethod): void {
     if (!parameters.some(parameter => parameter.kind === 'callerIdentity')) return;
     const read = methodParameterNames(type, name, method);
-    // A repeated name (or two spellings of one) binds the last position at runtime, so no position can be verified.
+    // Duplicate JavaScript bindings refer to the last position; distinct names can still collide when canonicalized.
     const names = read && new Set(read.map(canonicalKey)).size === read.length ? read : undefined;
     parameters.forEach((parameter, index) => {
         if (parameter.kind !== 'callerIdentity') return;

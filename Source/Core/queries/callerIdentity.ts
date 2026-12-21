@@ -19,7 +19,7 @@ function present(value: unknown): string | undefined {
     return typeof value === 'string' && value.trim().length ? value : undefined;
 }
 
-/** Declared and wire spellings (`caller_id`, `callerId`, `CALLER-ID`) all fold to one key. */
+/** Fold spellings such as `caller_id`, `callerId` and `CALLER-ID` to one key, shared by runtime registration and proxy tooling. */
 export const canonicalKey = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
 
 function claimValue(principal: Principal, type: string): string | undefined {
