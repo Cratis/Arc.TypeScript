@@ -78,8 +78,7 @@ export class CommandOperationExecution {
                     source, commitDisposition: disposition, exceptionMessages: Object.freeze([...failure]) });
                 try {
                     await CommandOperationBoundary.run(async () => invocation.operation.compensate!(detail, controller.signal, ...invocation.compensation));
-                    outcome.compensation = controller.signal.aborted ? CommandOperationCompensation.BudgetExpired
-                        : CommandOperationCompensation.Completed;
+                    outcome.compensation = CommandOperationCompensation.Completed;
                 } catch (error) { outcome.compensation = CommandOperationCompensation.Failed; outcome.compensationFailure = String(error); }
             }
         } finally { clearTimeout(timer); }

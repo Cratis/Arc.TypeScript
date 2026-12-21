@@ -14,4 +14,22 @@ export interface SwitchingOptions {
     readonly allowRehearsalSwitching?: boolean;
     /** Replaces the default policy, which evaluates the gates each rehearsal declares. */
     readonly policy?: SwitchingPolicy;
+    /**
+     * Outside Development, a caller that passes the application lock and the rehearsal's gates must also hold one of these
+     * roles: a comma-separated string or a list, trimmed, blank entries dropped. Without an entry it adds no requirement.
+     * It only narrows: it never opens a rehearsal its gates refuse. A value that is neither a string nor a list of strings
+     * fails at startup.
+     * @deprecated Declare who may select a rehearsal on the rehearsal (`availableFor`/`authorize`).
+     */
+    readonly rehearsalRoles?: string | readonly string[];
+    /**
+     * Ignored; anything but `none` is reported at startup.
+     * @deprecated Declare who may select a rehearsal on the rehearsal (`availableFor`/`authorize`), and its overrides with `overrides`.
+     */
+    readonly overridePermission?: string;
+    /**
+     * Ignored; a role is reported at startup.
+     * @deprecated Declare who may select a rehearsal on the rehearsal (`availableFor`/`authorize`), and its overrides with `overrides`.
+     */
+    readonly overrideRoles?: string | readonly string[];
 }

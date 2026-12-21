@@ -5,17 +5,24 @@ import type { CratisConfiguration } from '../loadConfiguration.js';
 
 describe('when binding switching settings using .NET configuration paths', () => {
     let settings: CratisConfiguration;
+    let listed: CratisConfiguration;
     let reported: string[];
     beforeEach(() => {
         reported = [];
         settings = loadConfiguration('/nonexistent/appsettings.json', {
             Cratis__Arc__Switching__AllowTenantSwitching: 'true',
             Cratis__Arc__Switching__AllowRehearsalSwitching: 'True',
-            Cratis__Arc__Switching__RehearsalRoles: 'Tester',
-            Cratis__Arc__Switching__OverridePermission: 'Narrow'
+            Cratis__Arc__Switching__RehearsalRoles: 'Tester, Developer',
+            Cratis__Arc__Switching__OverridePermission: 'Narrow',
+            Cratis__Arc__Switching__OverrideRoles: 'Reader'
+        }, error => reported.push((error as Error).message));
+        listed = loadConfiguration('/nonexistent/appsettings.json', {
+            Cratis__Arc__Switching__RehearsalRoles__0: 'Tester',
+            Cratis__Arc__Switching__RehearsalRoles__1: 'Developer'
         }, error => reported.push((error as Error).message));
     });
-    it('should bind the locks', () => settings.Cratis!.Arc!.switching!.should.deep.equal({ allowTenantSwitching: true, allowRehearsalSwitching: true }));
-    it('should report the removed role settings as unknown', () => reported.should.deep.equal([
-        'Unknown Cratis configuration key: Cratis:Arc:switching:RehearsalRoles', 'Unknown Cratis configuration key: Cratis:Arc:switching:OverridePermission']));
+    it('should bind the locks and the deprecated settings', () => settings.Cratis!.Arc!.switching!.should.deep.equal({ allowTenantSwitching: true,
+        allowRehearsalSwitching: true, rehearsalRoles: 'Tester, Developer', overridePermission: 'Narrow', overrideRoles: 'Reader' }));
+    it('should bind the rehearsal roles as a list', () => listed.Cratis!.Arc!.switching!.should.deep.equal({ rehearsalRoles: ['Tester', 'Developer'] }));
+    it('should report none of them as unknown', () => reported.should.deep.equal([]));
 });

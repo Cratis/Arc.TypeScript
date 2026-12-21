@@ -11,6 +11,7 @@ import type { RehearsalResolution } from '../rehearsals/RehearsalResolution.js';
 import type { Rehearsals } from '../rehearsals/Rehearsals.js';
 import { RehearsalTrust } from '../rehearsals/RehearsalTrust.js';
 import { parseAvailabilityOverridePermission, type AvailabilityOverridePermission } from './AvailabilityOverridePermission.js';
+import { holdsAnyRole, rehearsalRolesOf } from './deprecatedSwitchingSettings.js';
 import { rehearsalGatesPolicy, type RehearsalGateEvaluator } from './rehearsalGatesPolicy.js';
 import type { SwitchingCaller } from './SwitchingCaller.js';
 import type { SwitchingOptions } from './SwitchingOptions.js';
@@ -33,17 +34,20 @@ const decidesNothing: RehearsalGateEvaluator = { isAvailableTo: () => Promise.re
  * - On a Development host, the rehearsal and overrides headers are accepted directly, with the override permission `widen`.
  * - Behind a verifier of forwarded identity (`forwardedIdentity`), a rehearsal no proof covers is refused as not proven.
  * - On any other host, the application lock (`allowRehearsalSwitching`) and then the rehearsal's gates decide: availability
- *   first, then authorization. Overrides are possible only inside a rehearsal that declares them; production runs as declared.
+ *   first, then authorization. The deprecated `rehearsalRoles`, when set, then also require one of their roles. Overrides
+ *   are possible only inside a rehearsal that declares them; production runs as declared.
  *
  * A rehearsal that is asked for and not allowed is refused, never silently ignored. Overrides the caller may not apply are
  * dropped. The `x-cratis-branch` header is never read, and `x-cratis-availability-override-permission` only through a proof.
  */
 export class Switching {
     readonly policy: SwitchingPolicy;
+    readonly #rehearsalRoles: readonly string[] | undefined;
 
     constructor(readonly rehearsals: Rehearsals, readonly options: SwitchingOptions = {}, readonly development = false,
         readonly forwardedIdentity = false, gates: RehearsalGateEvaluator = decidesNothing) {
         this.policy = options.policy ?? rehearsalGatesPolicy(gates);
+        this.#rehearsalRoles = rehearsalRolesOf(options.rehearsalRoles);
     }
 
     /** Whether AuthProxy may confirm selections: the application allows rehearsal switching. */
@@ -75,11 +79,16 @@ export class Switching {
             trust: RehearsalTrust.Policy };
     }
 
-    /** Why the caller may not select a rehearsal, or undefined when it may: the application lock first, then the policy. */
+    /**
+     * Why the caller may not select a rehearsal, or undefined when it may: the application lock first, then the policy,
+     * then the deprecated `rehearsalRoles`, which only narrow what the policy allows.
+     */
     async refusalFor(caller: SwitchingCaller, rehearsal: RehearsalDefinition): Promise<RehearsalRefusal | undefined> {
         if (this.development) return undefined;
         if (this.options.allowRehearsalSwitching !== true) return RehearsalRefusal.SwitchingNotAllowed;
-        return refusalOf(await this.policy.accessTo(caller, rehearsal));
+        const refusal = refusalOf(await this.policy.accessTo(caller, rehearsal));
+        if (refusal !== undefined) return refusal;
+        return this.#rehearsalRoles === undefined || holdsAnyRole(caller.principal, this.#rehearsalRoles) ? undefined : RehearsalRefusal.NotPermitted;
     }
 
     /** Whether the caller may select a rehearsal, and who to ask when not: `not-available` (the operator) or `forbidden` (the application owner). */
