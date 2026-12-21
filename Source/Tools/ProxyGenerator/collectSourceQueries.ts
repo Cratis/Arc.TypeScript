@@ -21,23 +21,33 @@ function isOptionalBound(parameter: ts.ParameterDeclaration, option: ts.Expressi
  * Arc injects a caller identity by position, so each descriptor must sit in the slot of the parameter it names: a reordered
  * declaration would hand the claim to another parameter and the client's value to the identity parameter.
  */
+function readCallerIdentityDeclaration(item: ts.Expression, checker: ts.TypeChecker) {
+    if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core')) return undefined;
+    const name = item.arguments[0];
+    return name && ts.isStringLiteral(name) ? { declared: name.text, source: item } : undefined;
+}
+
 function callerIdentityPositions(member: ts.MethodDeclaration, explicit: readonly ts.Expression[], checker: ts.TypeChecker,
     path: string): readonly boolean[] {
     const descriptors = explicit[0] && !ts.isCallExpression(explicit[0]) ? explicit.slice(1) : explicit;
-    return descriptors.map((item, index) => {
-        if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core')) return false;
-        const named = item.arguments[0];
-        if (!named || !ts.isStringLiteral(named)) return false;
-        const line = () => member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
-        const name = validateCallerIdentityName(named.text);
-        if (!name) throw new Error(`${path}:${line()}: caller identity ${named.text} is not a valid parameter name`);
-        if (name.reserved)
-            throw new Error(`${path}:${line()}: caller identity ${named.text} collides with an argument or a request key the host reads`);
+    const callers = descriptors.map(item => readCallerIdentityDeclaration(item, checker));
+    if (!callers.some(Boolean)) return [];
+    const nonCallerKeys = new Set(member.parameters.filter((_, index) => !callers[index])
+        .map(parameter => canonicalCallerIdentityKey(parameter.name.getText())));
+    return callers.map((caller, index) => {
+        if (!caller) return false;
+        const { declared, source } = caller;
+        const line = () => member.getSourceFile().getLineAndCharacterOfPosition(source.getStart()).line + 1;
+        const name = validateCallerIdentityName(declared);
+        if (!name) throw new Error(`${path}:${line()}: caller identity ${declared} is not a valid parameter name`);
+        const collision = () => new Error(`${path}:${line()}: caller identity ${declared} collides with an argument or a request key the host reads`);
+        if (name.reserved) throw collision();
         const actual = member.parameters[index]?.name.getText();
         if (actual === undefined || canonicalCallerIdentityKey(actual) !== name.key) {
-            throw new Error(`${path}:${line()}: caller identity ${named.text} is declared at position ${index + 1}, ` +
+            throw new Error(`${path}:${line()}: caller identity ${declared} is declared at position ${index + 1}, ` +
                 `where the method has ${actual === undefined ? 'no parameter' : `parameter ${actual}`}; declarations are positional`);
         }
+        if (nonCallerKeys.has(name.key)) throw collision();
         return true;
     });
 }
