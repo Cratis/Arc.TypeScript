@@ -60,7 +60,29 @@ describe('when a caller identity is declared in another position than its method
     it('should accept the matching order', () => {
         (register(declared, function run(limit: string, owner: string) { return [limit, owner]; }) === undefined).should.equal(true);
     });
-    it('should leave position authoritative when the names cannot be read', () => {
-        (register(declared, function run({ owner }: { owner: string }, limit: string) { return [owner, limit]; }) === undefined).should.equal(true);
-    });
+});
+
+function wrap(method: (limit: string, owner: string) => string[]) {
+    return new Proxy(method, {});
+}
+
+class WrappedQuery {
+    @wrap
+    static run(limit: string, owner: string): string[] { return [limit, owner]; }
+}
+
+const unverifiable: [string, (...parameters: never[]) => unknown][] = [
+    ['a destructured parameter', function run(limit: string, { owner }: { owner: string }) { return [limit, owner]; }],
+    ['a bound method', function run(limit: string, owner: string) { return [limit, owner]; }.bind(undefined)],
+    ['a native function', Object.is],
+    ['a decorator that hides the parameter list', WrappedQuery.run]
+];
+
+describe('when the method parameter at a caller-identity position cannot be verified', () => {
+    const declared = () => [argument('limit', String), callerIdentity('owner', 'id')];
+    for (const [label, method] of unverifiable) {
+        it(`should refuse registration for ${label}`, () => {
+            (register(declared, method) instanceof Error).should.equal(true);
+        });
+    }
 });
