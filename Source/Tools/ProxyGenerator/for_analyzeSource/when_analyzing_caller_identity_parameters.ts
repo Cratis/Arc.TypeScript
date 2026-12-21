@@ -6,14 +6,14 @@ import { renderSource } from '../renderSource.js';
 
 const root = resolve(import.meta.dirname, 'given/identity_project');
 
-describe('when analyzing a query with a caller identity parameter', () => {
-    let files: ReturnType<typeof renderSource>;
-    beforeEach(() => { files = renderSource(analyzeSource(resolve(root, 'tsconfig.json'), resolve(root, 'artifacts'), '', true)); });
-    it('should generate the proxy for the ordinary argument', () => {
-        files.get('Orders/Current.ts')!.should.include('filter');
+describe('when analyzing a query with equivalent caller identity spellings', () => {
+    let analysis: ReturnType<typeof analyzeSource>;
+    beforeEach(() => { analysis = analyzeSource(resolve(root, 'tsconfig.json'), resolve(root, 'artifacts'), '', true); });
+    it('should expose only the ordinary argument in the client contract', () => {
+        analysis.operations[0]!.fields.map(field => field.name).should.deep.equal(['filter']);
     });
-    it('should not put the caller identity on the proxy or its metadata', () => {
-        [...files.values()].join('\n').should.not.include('userId');
+    it('should not put either spelling of the caller identities on the proxy or its metadata', () => {
+        [...renderSource(analysis).values()].join('\n').should.not.match(/caller_?(id|name)/i);
     });
 });
 
