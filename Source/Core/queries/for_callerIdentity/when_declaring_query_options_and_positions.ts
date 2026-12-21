@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { should } from 'vitest';
+import { withGeneratedMetadata } from '../../reflection/registerGeneratedMetadata.js';
 import { argument } from '../modelBound/argument.js';
 import { callerIdentity } from '../modelBound/callerIdentity.js';
 import { compileQueries } from '../modelBound/compileQueries.js';
@@ -69,6 +70,94 @@ function wrap(method: (limit: string, owner: string) => string[]) {
 class WrappedQuery {
     @wrap
     static run(limit: string, owner: string): string[] { return [limit, owner]; }
+}
+
+const example = 'example';
+function methodKey(value: 'example'): 'example' { return value; }
+
+const computed = { [methodKey(example)](data: string) { return data; } };
+const methods = {
+    ['example'](data: string) { return data; },
+    'literal-name'(owner: string) { return owner; },
+    *generate(owner: string) { yield owner; },
+    get value() { return 'value'; },
+    set value(owner: string) { void owner; }
+};
+
+describe('when a generated caller-identity declaration has an unverifiable signature', () => {
+    @readModel()
+    class Generated {}
+
+    it('should refuse registration instead of trusting the generated position', () => {
+        Object.defineProperty(Generated, 'example', Object.getOwnPropertyDescriptor(computed, 'example')!);
+        const metadata = new Map([[Generated, { queryMethods: new Map([['example', {
+            generated: true, observable: false, parameters: [callerIdentity('example', 'id')]
+        }]]) }]]);
+        (() => withGeneratedMetadata(metadata, () => compileQueries(Generated, 'Specs'))).should.throw(Error);
+    });
+});
+
+for (const [label, method] of [['a literal key', methods.example], ['a call in the key', Object.values(computed)[0]!]] as const) {
+    describe(`when a caller-identity declaration names a computed property with ${label} rather than its parameter`, () => {
+        it('should refuse registration', () => {
+            (register(() => [callerIdentity('example', 'id')], method) instanceof Error).should.equal(true);
+        });
+    });
+}
+
+describe('when a caller identity is declared on a class field', () => {
+    @readModel()
+    class FieldQuery {
+        static run = (owner: string): string => owner;
+    }
+
+    it('should refuse registration', () => {
+        query(callerIdentity('owner', 'id'))(FieldQuery, 'run', {} as never);
+        (() => compileQueries(FieldQuery, 'Specs')).should.throw(Error);
+    });
+});
+
+const unsupported: [string, (...parameters: never[]) => unknown][] = [
+    ['a string-literal method name', methods['literal-name']],
+    ['a default value', function run(owner: string, fallback = '') { return owner || fallback; }],
+    ['a generator', methods.generate],
+    ['a getter', Object.getOwnPropertyDescriptor(methods, 'value')!.get!],
+    ['a setter', Object.getOwnPropertyDescriptor(methods, 'value')!.set!]
+];
+
+for (const [label, method] of unsupported) {
+    describe(`when declaring a caller identity with ${label}`, () => {
+        it('should refuse registration', () => {
+            (register(() => [callerIdentity('owner', 'id')], method) instanceof Error).should.equal(true);
+        });
+    });
+}
+
+class NamedMethods {
+    static async run(/* first */ limit: string, owner: string): Promise<string[]> { return [limit, owner]; }
+    run(limit: string, owner: string): string[] { return [limit, owner]; }
+}
+
+const bareArrow: (owner: string) => string = owner => owner;
+
+describe('when a caller identity is declared on a single-identifier arrow', () => {
+    it('should accept the matching name', () => {
+        (register(() => [callerIdentity('owner', 'id')], bareArrow) === undefined).should.equal(true);
+    });
+});
+
+const supported: [string, (...parameters: never[]) => unknown][] = [
+    ['a static async method', NamedMethods.run],
+    ['an instance method', NamedMethods.prototype.run],
+    ['a parenthesized arrow', (limit: string, owner: string,) => [limit, owner]]
+];
+
+for (const [label, method] of supported) {
+    describe(`when declaring matching positions on ${label}`, () => {
+        it('should accept registration', () => {
+            (register(() => [argument('limit', String), callerIdentity('owner', 'id')], method) === undefined).should.equal(true);
+        });
+    });
 }
 
 const unverifiable: [string, (...parameters: never[]) => unknown][] = [
