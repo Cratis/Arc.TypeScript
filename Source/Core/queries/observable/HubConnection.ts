@@ -109,12 +109,8 @@ export class HubConnection {
                 ...(revision === undefined ? {} : { revision }), payload: 'Connection subscription limit reached' })
                 .then(() => HubSubscriptionOutcome.Limited);
         }
-        if (!this.#states.subscribe(queryId, revision, JSON.stringify(request)))
+        if (!this.replace(queryId, revision, JSON.stringify(request)))
             return Promise.resolve(HubSubscriptionOutcome.Stale);
-        if (previous) {
-            previous.controller.abort();
-            void previous.session?.close().catch(error => this.recordCleanupFailure(previous, error));
-        }
         const subscription: HubSubscription = { queryId, queryName: request.queryName,
             connectedAt: new Date().toISOString(), revision, transfer: new ObservableTransfer(request.transferMode),
             controller: new AbortController() };
@@ -135,6 +131,28 @@ export class HubConnection {
         const admission = runner.admit(onStartupFailure);
         subscription.admission = admission;
         return admission;
+    }
+
+    /** Refuse a hub POST from the connection owner without starting a query. */
+    async refuse(queryId: string, revision: number | undefined, payload: unknown): Promise<HubSubscriptionOutcome> {
+        if (this.closed) return HubSubscriptionOutcome.Stale;
+        const requestKey = JSON.stringify({ queryName: (payload as HubRequest).queryName });
+        if (!this.replace(queryId, revision, requestKey)) return HubSubscriptionOutcome.Stale;
+        this.#states.complete(queryId, revision);
+        this.onChange();
+        await this.output.send({ type: HubFrameType.Unauthorized, queryId, ...(revision === undefined ? {} : { revision }) });
+        return HubSubscriptionOutcome.Unauthorized;
+    }
+
+    private replace(queryId: string, revision: number | undefined, requestKey: string): boolean {
+        if (!this.#states.subscribe(queryId, revision, requestKey)) return false;
+        const previous = this.#subscriptions.get(queryId);
+        if (previous) {
+            this.#subscriptions.delete(queryId);
+            previous.controller.abort();
+            void previous.session?.close().catch(error => this.recordCleanupFailure(previous, error));
+        }
+        return true;
     }
 
     async unsubscribe(queryId: string, revision?: number): Promise<void> {

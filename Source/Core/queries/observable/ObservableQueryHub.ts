@@ -21,7 +21,6 @@ import { readInitialSseSubscription } from './readInitialSseSubscription.js';
 import { initialSseOriginAllowed } from './initialSseOriginAllowed.js';
 import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { HubConnection } from './HubConnection.js';
-import { HubFrameType } from './HubFrameType.js';
 import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { parseHubRequest } from './parseHubRequest.js';
 import { authenticateConnection, resolveConnectionContext, resolveConnectionScope } from './resolveConnectionContext.js';
@@ -262,8 +261,8 @@ export class ObservableQueryHub {
             const revision = parseHubRevision(raw);
             const queryId = parseHubQueryId(raw.queryId);
             if (forbidden) {
-                await connection.output.send({ type: HubFrameType.Unauthorized, queryId, ...(revision === undefined ? {} : { revision }) });
-                return new Response(null, { status: 403 });
+                const outcome = await connection.refuse(queryId, revision, raw.request);
+                return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? 403 : 200 });
             }
             if (path === unsubscribePath) {
                 await connection.unsubscribe(queryId, revision);
@@ -287,13 +286,12 @@ export class ObservableQueryHub {
         if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
             !this.sameCaller(connection.context, identity.context)) return undefined;
         const owner = connection.context;
-        // Check both the POST caller and the identity captured by the stream before resolving this POST's scope.
-        if (refuseBeforeBinding(bindings, identity.context) || refuseBeforeBinding(bindings, owner))
-            return { connection, forbidden: true };
-        const scope = bindings ? await resolveConnectionScope(this.server, request, identity.context, native) : identity.context;
-        if (owner.tenantId !== scope.tenantId || owner.rehearsal?.rehearsal?.name !== scope.rehearsal?.rehearsal?.name)
+        // For marked subscriptions, a scope resolution failure is an ownership failure, not a query error.
+        const scope = bindings ? await resolveConnectionScope(this.server, request, identity.context, native).catch(() => undefined)
+            : identity.context;
+        if (!scope || owner.tenantId !== scope.tenantId || owner.rehearsal?.rehearsal?.name !== scope.rehearsal?.rehearsal?.name)
             return undefined;
-        return { connection, forbidden: false };
+        return { connection, forbidden: refuseBeforeBinding(bindings, scope) || refuseBeforeBinding(bindings, owner) };
     }
 
     private sameCaller(owner: ExecutionContext, caller: ExecutionContext): boolean {

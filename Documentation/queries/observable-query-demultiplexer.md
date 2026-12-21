@@ -63,11 +63,11 @@ The hub stream, and a direct SSE stream for one query (`GET` on the query route 
 
 The connection ID is crypto-random. A control request must also come from the caller that opened the connection:
 
-- It must resolve to the same tenant and the same authentication state. Anonymous callers cannot control authenticated connections, and authenticated callers cannot control anonymous ones.
+- It must resolve to the same tenant, rehearsal and authentication state. Anonymous callers cannot control authenticated connections, and authenticated callers cannot control anonymous ones.
 - For an authenticated connection, it must carry the same principal ID.
 - For an anonymous connection, it must come from the same peer address as the stream. Arc for TypeScript adds this check; Arc on .NET does not have it. When neither request has a peer address, the check cannot tell anonymous callers in the same tenant apart, so anyone who learns the connection ID can control the connection.
 
-An unknown connection, or one the caller does not own, answers 404. A query the caller may not access answers 401 with an `Unauthorized` frame. The peer-address check is not authentication: behind a shared proxy, every client has the proxy's address.
+An unknown connection, or one the caller does not own, answers 404. For a POST subscribing to a query that declares caller identity, a tenant or rehearsal resolution failure also answers 404 without a frame. On an owned connection, a current subscribe POST that lacks the required caller identity answers 403 with an `Unauthorized` frame. Other query authorization refusals answer 401 with an `Unauthorized` frame. The peer-address check is not authentication: behind a shared proxy, every client has the proxy's address.
 
 ### Per-caller budgets
 
