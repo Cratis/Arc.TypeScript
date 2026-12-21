@@ -1,6 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
-import { should } from 'vitest';
+import { should, vi } from 'vitest';
 import { withGeneratedMetadata } from '../../reflection/registerGeneratedMetadata.js';
 import { argument } from '../modelBound/argument.js';
 import { callerIdentity } from '../modelBound/callerIdentity.js';
@@ -111,10 +111,17 @@ describe('when a caller identity is declared on a class field', () => {
         static run = (owner: string): string => owner;
     }
 
-    it('should refuse registration', () => {
-        query(callerIdentity('owner', 'id'))(FieldQuery, 'run', {} as never);
-        (() => compileQueries(FieldQuery, 'Specs')).should.throw(Error);
-    });
+    @readModel()
+    class FunctionFieldQuery {
+        static run = function (owner: string): string { return owner; };
+    }
+
+    for (const [label, type] of [['an arrow', FieldQuery], ['a function expression', FunctionFieldQuery]] as const) {
+        it(`should refuse registration for ${label}`, () => {
+            query(callerIdentity('owner', 'id'))(type, 'run', {} as never);
+            (() => compileQueries(type, 'Specs')).should.throw(Error);
+        });
+    }
 });
 
 const unsupported: [string, (...parameters: never[]) => unknown][] = [
@@ -138,18 +145,47 @@ class NamedMethods {
     run(limit: string, owner: string): string[] { return [limit, owner]; }
 }
 
-const bareArrow: (owner: string) => string = owner => owner;
-
 describe('when a caller identity is declared on a single-identifier arrow', () => {
-    it('should accept the matching name', () => {
-        (register(() => [callerIdentity('owner', 'id')], bareArrow) === undefined).should.equal(true);
+    for (const [source, name] of [['owner => owner', 'owner'], ['async owner => owner', 'owner'], ['async => async', 'async']] as const) {
+        it(`should bind the parameter in ${source}`, () => {
+            // Parse at runtime so the test transformer cannot add parentheses to the signature.
+            // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+            const method = new Function(`return ${source};`)() as (...parameters: never[]) => unknown;
+            (register(() => [callerIdentity(name, 'id')], method) === undefined).should.equal(true);
+        });
+    }
+});
+
+describe('when a caller identity is declared on a private method installed in a public slot', () => {
+    class PrivateMethod {
+        static #run(owner: string): string { return owner; }
+        static readonly method = this.#run;
+    }
+
+    it('should accept a private method name', () => {
+        (register(() => [callerIdentity('owner', 'id')], PrivateMethod.method) === undefined).should.equal(true);
+    });
+
+    it('should refuse a private identifier in a parameter position', () => {
+        const method = (owner: string, other: string) => [owner, other];
+        const toString = Function.prototype.toString;
+        // JavaScript cannot create this signature, so simulate malformed runtime source for this fixture only.
+        const source = vi.spyOn(Function.prototype, 'toString').mockImplementation(function (this: unknown) {
+            return this === method ? '#run(owner, #other) {}' : Reflect.apply(toString, this, []);
+        });
+        try {
+            (register(() => [callerIdentity('owner', 'id'), argument('other', String)], method) instanceof Error).should.equal(true);
+        } finally {
+            source.mockRestore();
+        }
     });
 });
 
 const supported: [string, (...parameters: never[]) => unknown][] = [
     ['a static async method', NamedMethods.run],
     ['an instance method', NamedMethods.prototype.run],
-    ['a parenthesized arrow', (limit: string, owner: string,) => [limit, owner]]
+    ['a parenthesized arrow', (limit: string, owner: string,) => [limit, owner]],
+    ['an async parenthesized arrow', async (limit: string, owner: string) => [limit, owner]]
 ];
 
 for (const [label, method] of supported) {
