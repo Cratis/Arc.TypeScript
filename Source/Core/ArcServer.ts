@@ -9,6 +9,7 @@ import type { AvailabilityOverrideManifest } from './availability/AvailabilityOv
 import type { Audit } from './auditing/Audit.js';
 import { LoggingAudit } from './auditing/LoggingAudit.js';
 import { Rehearsals } from './rehearsals/Rehearsals.js';
+import { deprecatedSwitchingSettingsReports } from './switching/deprecatedSwitchingSettings.js';
 import { Switching } from './switching/Switching.js';
 import type { SwitchingCaller } from './switching/SwitchingCaller.js';
 import type { RehearsalDefinition } from './rehearsals/RehearsalDefinition.js';
@@ -132,6 +133,13 @@ export class ArcServer {
                 isAvailableTo: async (caller, gates) => this.#availability?.isAvailableTo({ principal: caller.principal, tenantId: await caller.tenant() }, gates) ?? false,
                 isAuthorizedBy: (caller, policy, rehearsal) => this.#isAuthorizedBy(caller, policy, rehearsal)
             });
+        // A missing or failing application logger must not lose the warning or stop the server from starting.
+        for (const report of deprecatedSwitchingSettingsReports(options.switching)) {
+            if (options.logger) {
+                try { void Promise.resolve(options.logger(new Error(report), '')).catch(() => console.warn(report)); }
+                catch { console.warn(report); }
+            } else console.warn(report);
+        }
         this.audit = options.audit ?? new LoggingAudit();
         this.#ownsServices = !(options.services instanceof ServiceRegistry);
         this.services = options.services instanceof ServiceRegistry ? options.services : new ServiceRegistry(options.services);
