@@ -13,9 +13,11 @@ Source: `Source/Core/identity/IdentityDetailsProvider.ts`. Import the type from 
 | --- | --- | --- |
 | `detailsType` | A class with `@field` declarations | The shape of `details`; Arc derives its schema from the fields |
 | `schema` | `z.ZodType` | An explicit Zod schema for `details`; used instead of `detailsType` when both are set |
-| `provide(principal, context)` | Returns `unknown` or `Promise<unknown>` | Returns the details, or `undefined` to deny the caller |
+| `provide(principal, context)` | Returns `unknown` or `Promise<unknown>` | Returns the details directly, an `IdentityDetailsWithRoles` result, or `undefined` to deny the caller |
 
 A provider must declare `detailsType` or `schema`, and a `provide` function. Otherwise `build()` fails with `Identity details require a provider schema` (`Source/Core/validateOptions.ts`). Prefer `detailsType`: the proxy generator turns it into a frontend class.
+
+To report extra display roles, import `IdentityDetailsWithRoles` from `@cratis/arc.core` and return `new IdentityDetailsWithRoles(details, ['Reports.Viewer'])` instead of `details`. Arc validates the wrapped details against the same schema. An ordinary details object can still have a `roles` property: it stays inside `details` and does not add any top-level roles.
 
 ## Registration
 
@@ -55,8 +57,10 @@ Source: `Source/Core/http/handleIdentity.ts`. The endpoint is mapped only when a
 | `name` | `principal.name`, or `""` when the principal has none |
 | `isAuthenticated` | Always `true` |
 | `isAuthorized` | Always `true` |
-| `roles` | `principal.roles` |
-| `details` | What `provide` returned, parsed by the provider's schema |
+| `roles` | The union of `principal.roles` and any display roles from `IdentityDetailsWithRoles` |
+| `details` | The raw or wrapped details returned by `provide`, parsed by the provider's schema |
+
+Arc drops blank roles, removes duplicates, and sorts the union in case-sensitive ordinal order. It does not trim nonblank roles. Provider roles appear only in this response and its display cookie; they do not change the principal or authorize commands or queries.
 
 Every other outcome is a status code, not an identity with a `false` flag:
 
@@ -82,7 +86,7 @@ Arc on .NET works differently, and Arc for TypeScript deliberately does not copy
 | --- | --- | --- |
 | Provider contract | `IProvideIdentityDetails.Provide(IdentityProviderContext)` | `IdentityDetailsProvider.provide(principal, context)` |
 | Provider input | `IdentityProviderContext`: `Id`, `Name`, and `Claims` as string pairs | `Principal` with `roles` and structured `claims`, plus the `ExecutionContext` |
-| Provider output | `IdentityDetails(IsUserAuthorized, Details)` | The details, or `undefined` to deny |
+| Provider output | `IdentityDetails(IsUserAuthorized, Details)` with optional `Roles` | Raw details or `IdentityDetailsWithRoles`, or `undefined` to deny |
 | Details shape | Any object | Validated against `detailsType` or `schema` |
 | Discovery endpoints (`/.cratis/commands`, `/.cratis/queries`, `/.cratis/users`, `/.cratis/tenants` and `/.cratis/identity-details/schema`) | Require authentication outside Development by default in 22.45.0 | Same default, opt-out, and optional roles; also covers `/openapi.json`. See [Discovery access](../introspection/index.md#production-access). |
 | Dependencies | Constructor injection | `currentServices()` inside `provide` |

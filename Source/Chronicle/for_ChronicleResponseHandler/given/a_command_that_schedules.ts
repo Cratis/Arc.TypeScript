@@ -40,9 +40,10 @@ export class a_command_that_schedules {
         eventLog: { appendMany: this.appendMany, appendManyWithSchedules: this.appendManyWithSchedules }
     } as unknown as IEventStore;
     readonly getEventStore = sinon.stub().callsFake(async (): Promise<IEventStore> => this.store);
+    readonly options = { eventStore: 'Trials', client: { getEventStore: this.getEventStore } as unknown as IChronicleClient };
     async build(...more: Parameters<ReturnType<typeof ArcApplication.createBuilder>['add']>) {
         const builder = ArcApplication.createBuilder();
-        builder.withChronicle({ eventStore: 'Trials', client: { getEventStore: this.getEventStore } as unknown as IChronicleClient });
+        builder.withChronicle(this.options);
         builder.add(GrantTrial, ScheduleOnly, TrialGranted, TrialExpired, ...more);
         return builder.build();
     }

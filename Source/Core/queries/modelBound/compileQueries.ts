@@ -4,12 +4,16 @@ import { z } from 'zod';
 import type { CompiledQuery } from './CompiledQuery.js';
 import type { ServiceIdentifier } from '../../dependencyInjection/ServiceIdentifier.js';
 import { reflectedParameters } from '../../reflection/reflectedParameters.js';
-import { currentServices } from '../../dependencyInjection/ServiceScope.js';
+import { currentServices, type ServiceScope } from '../../dependencyInjection/ServiceScope.js';
 import { isServiceInstance } from '../../dependencyInjection/ServiceRegistry.js';
 import { ownMetadata } from '../../reflection/ownMetadata.js';
 import { validateGeneratedReturn } from '../../reflection/validateGeneratedReturn.js';
 import type { ClassType } from '../../reflection/ClassType.js';
 import type { Parameter } from './Parameter.js';
+import type { ParameterService } from './ParameterService.js';
+import type { ParameterArgument } from './ParameterArgument.js';
+import type { ArtifactMetadata } from '../../reflection/ArtifactMetadata.js';
+import type { Authorization } from '../../authorization/Authorization.js';
 import type { WireType } from '../../reflection/WireType.js';
 import type { QueryMetadata } from './QueryMetadata.js';
 import type { QueryOptions } from '../QueryOptions.js';
@@ -25,6 +29,8 @@ import { releaseSnapshotStream, SnapshotStreamError } from './snapshotStreamSour
 
 const argumentsOnly = (parameters: readonly Parameter[]): Extract<Parameter, { kind: 'argument' }>[] =>
     parameters.filter((parameter): parameter is Extract<Parameter, { kind: 'argument' }> => parameter.kind === 'argument');
+
+type QueryMethod = (...parameters: unknown[]) => unknown;
 
 /** Emitted (legacy decorator) metadata, when present, must show a string in every caller-identity slot. */
 function assertStringSlots(type: ClassType, name: string, parameters: readonly Parameter[]): void {
@@ -43,39 +49,52 @@ function assertStringSlots(type: ClassType, name: string, parameters: readonly P
  * be read from the source (destructuring, rest, native or bound functions) are not compared: position is authoritative.
  */
 function assertCallerIdentityPositions(type: ClassType, name: string, parameters: readonly Parameter[],
-    method: (...parameters: unknown[]) => unknown): void {
+    method: QueryMethod): void {
     if (!parameters.some(parameter => parameter.kind === 'callerIdentity')) return;
     const names = readParameterNames(method);
     if (!names) return;
     parameters.forEach((parameter, index) => {
-        if (parameter.kind === 'callerIdentity' && index < names.length && canonicalKey(names[index]!) !== canonicalKey(parameter.name))
-            throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: it is declared at position ${index + 1}, where the method has parameter '${names[index]}'`);
+        if (parameter.kind !== 'callerIdentity') return;
+        const actualName = names[index];
+        if (actualName === undefined || canonicalKey(actualName) === canonicalKey(parameter.name)) return;
+        throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: it is declared at position ${index + 1}, where the method has parameter '${actualName}'`);
     });
 }
 
-function parametersFor(type: ClassType, name: string, declaration: QueryMetadata,
-    method: (...parameters: unknown[]) => unknown): readonly Parameter[] {
-    let parameters: readonly Parameter[] = declaration.parameters ?? [];
-    if (!declaration.parameters && method.length) {
-        parameters = reflectedParameters(type, name, method.length).map(token => ({ kind: 'service', token }));
-    }
+function assertParameterDeclarations(type: ClassType, name: string, parameters: readonly Parameter[]): void {
     for (const parameter of parameters) if (!['argument', 'service', 'options', 'callerIdentity'].includes((parameter as { kind?: string }).kind ?? ''))
         throw new Error(`Unsupported query parameter declaration on ${type.name}.${name}`);
     // Only the exact marker form is accepted: any extra option (optional, nullable, ...) fails registration, never open.
     for (const parameter of parameters) if (parameter.kind === 'callerIdentity' &&
         Object.keys(parameter).some(key => !['kind', 'name', 'part'].includes(key)))
         throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${String(parameter.name)}: unsupported option`);
+}
+
+function declaredParameters(type: ClassType, name: string, declaration: QueryMetadata, method: QueryMethod): readonly Parameter[] {
+    if (declaration.parameters || !method.length) return declaration.parameters ?? [];
+    return reflectedParameters(type, name, method.length).map(token => ({ kind: 'service', token }));
+}
+
+function isBound(method: QueryMethod, parameters: readonly Parameter[], declaration: QueryMetadata): boolean {
+    if (method.length === parameters.length) return true;
+    return declaration.generated === true && method.length < parameters.length;
+}
+
+function matchesArgumentsModel(argumentsModel: WireType, parameters: readonly Parameter[]): boolean {
+    const declared = fieldsFor(argumentsModel);
+    const arguments_ = argumentsOnly(parameters);
+    if (declared.length !== arguments_.length) return false;
+    return declared.every(field => arguments_.some(parameter => parameter.name === field.name && parameter.type === field.type));
+}
+
+function parametersFor(type: ClassType, name: string, declaration: QueryMetadata, method: QueryMethod): readonly Parameter[] {
+    const parameters = declaredParameters(type, name, declaration, method);
+    assertParameterDeclarations(type, name, parameters);
     assertStringSlots(type, name, parameters);
     if (!declaration.generated) assertCallerIdentityPositions(type, name, parameters, method);
-    if (method.length !== parameters.length && !(declaration.generated && method.length < parameters.length))
-        throw new Error(`Unbound parameters on ${type.name}.${name}`);
-    if (declaration.argumentsModel) {
-        const declared = fieldsFor(declaration.argumentsModel as WireType);
-        const arguments_ = argumentsOnly(parameters);
-        if (declared.length !== arguments_.length || declared.some(field =>
-            !arguments_.some(parameter => parameter.name === field.name && parameter.type === field.type)))
-            throw new Error(`Query arguments model does not match ${type.name}.${name}`);
-    }
+    if (!isBound(method, parameters, declaration)) throw new Error(`Unbound parameters on ${type.name}.${name}`);
+    if (declaration.argumentsModel && !matchesArgumentsModel(declaration.argumentsModel as WireType, parameters))
+        throw new Error(`Query arguments model does not match ${type.name}.${name}`);
     return parameters;
 }
 
@@ -85,23 +104,27 @@ function inputFor(type: ClassType, name: string, parameters: readonly Parameter[
     const names = new Set<string>();
     const shape: Record<string, z.ZodType> = {};
     const services: ServiceIdentifier<unknown>[] = [];
+    const callerIdentities: CallerIdentityBinding[] = [];
+    const addArgument = (parameter: ParameterArgument) => {
+        const folded = parameter.name.toLowerCase();
+        if (names.has(folded)) throw new Error(`Ambiguous query argument: ${type.name}.${name}.${parameter.name}`);
+        names.add(folded);
+        shape[parameter.name] = schemaFor(parameter.type, { optional: parameter.optional }, parameter.element);
+    };
+    // One traversal in declaration order: services and arguments are read interleaved.
     for (const parameter of parameters) {
         if (parameter.kind === 'service' && !parameter.optional) services.push(parameter.token);
-        else if (parameter.kind === 'argument') {
-            const folded = parameter.name.toLowerCase();
-            if (names.has(folded)) throw new Error(`Ambiguous query argument: ${type.name}.${name}.${parameter.name}`);
-            names.add(folded);
-            shape[parameter.name] = schemaFor(parameter.type, { optional: parameter.optional }, parameter.element);
-        }
+        else if (parameter.kind === 'argument') addArgument(parameter);
+        else if (parameter.kind === 'callerIdentity') callerIdentities.push({ name: parameter.name, part: parameter.part });
     }
-    const callerIdentities: CallerIdentityBinding[] = parameters.flatMap(parameter =>
-        parameter.kind === 'callerIdentity' ? [{ name: parameter.name, part: parameter.part }] : []);
     assertCallerIdentity(`${type.name}.${name}`, callerIdentities, Object.keys(shape), tenantParameter);
     return { shape, services, callerIdentities };
 }
 
-async function validateInput(parameters: readonly Parameter[], declaration: QueryMetadata, graph: ModelGraphValidator,
-    input: unknown, context: { signal: AbortSignal; correlationId: string }) {
+type ValidationContext = { signal: AbortSignal; correlationId: string };
+type CompiledInput = { parameters: readonly Parameter[]; declaration: QueryMetadata; graph: ModelGraphValidator };
+
+async function validateInput({ parameters, declaration, graph }: CompiledInput, input: unknown, context: ValidationContext) {
     const values = input as Record<string, unknown>;
     const arguments_ = argumentsOnly(parameters);
     const decoded = Object.fromEntries(arguments_.map(parameter => [parameter.name,
@@ -118,68 +141,116 @@ async function validateInput(parameters: readonly Parameter[], declaration: Quer
     return results;
 }
 
-function compileQuery(type: ClassType, namespace: string, name: string, declaration: QueryMetadata,
-    graph?: ModelGraphValidator, tenantParameter?: string): CompiledQuery {
-    const metadata = ownMetadata(type);
-    const method: unknown = Reflect.get(type, name);
-    if (typeof method !== 'function') throw new Error(`Query ${type.name}.${name} requires a static method`);
-    const parameters = parametersFor(type, name, declaration, method as (...parameters: unknown[]) => unknown);
-    if (declaration.result && declaration.result.observable !== undefined && declaration.result.observable !== declaration.observable)
+function contradictsGeneratedReturn(declaration: QueryMetadata): boolean {
+    const generatedObservable = declaration.result?.observable;
+    return generatedObservable !== undefined && generatedObservable !== declaration.observable;
+}
+
+const isObservablePage = (declaration: QueryMetadata): boolean =>
+    declaration.result?.cardinality === 'paged' && declaration.observable;
+
+function throwIfInvalidReturn(type: ClassType, name: string, declaration: QueryMetadata) {
+    if (contradictsGeneratedReturn(declaration))
         throw new Error(`Query ${type.name}.${name} observable declaration does not match its generated return metadata`);
-    if (declaration.result?.cardinality === 'paged' && declaration.observable)
-        throw new Error(`Query ${type.name}.${name} cannot return an observable page`);
-    const { shape, services, callerIdentities } = inputFor(type, name, parameters, tenantParameter);
-    const methodAuthorization = metadata.methodAuthorization?.get(name);
-    const authorization = methodAuthorization ?? metadata.authorization;
-    if (authorization?.anonymous && (authorization.authenticated || authorization.roles?.length))
+    if (isObservablePage(declaration)) throw new Error(`Query ${type.name}.${name} cannot return an observable page`);
+}
+
+const requiresIdentity = (authorization: Authorization): boolean =>
+    Boolean(authorization.authenticated || authorization.roles?.length);
+
+function authorizationFor(type: ClassType, name: string, metadata: ArtifactMetadata): Authorization | undefined {
+    const authorization = metadata.methodAuthorization?.get(name) ?? metadata.authorization;
+    if (authorization?.anonymous && requiresIdentity(authorization))
         throw new Error(`Conflicting Arc authorization: ${type.name}.${name}`);
-    const perform = async (input: unknown, context: ExecutionContext, options: QueryOptions): Promise<unknown> => {
+    return authorization;
+}
+
+const resolvesService = (parameter: Parameter, scope: ServiceScope): parameter is ParameterService =>
+    parameter.kind === 'service' && !(parameter.optional && !scope.registry.hasRegistration(parameter.token));
+
+function suppliedValue(parameter: Exclude<Parameter, { kind: 'callerIdentity' }>, values: Record<string, unknown>, options: QueryOptions): unknown {
+    if (parameter.kind === 'service') return null;
+    if (parameter.kind === 'options') return options;
+    return decode(parameter.type, values[parameter.name], parameter.element);
+}
+
+function isStream(value: unknown): value is object {
+    if (!value || typeof value !== 'object') return false;
+    if (typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function') return true;
+    return 'subscribe' in value && typeof value.subscribe === 'function';
+}
+
+const cleanupFailure = (rejection: SnapshotStreamError, error: unknown) =>
+    new AggregateError([rejection, error], `${rejection.message}; stream cleanup failed: ${String(error)}`, { cause: error });
+
+type QueryTarget = { type: ClassType; name: string; method: QueryMethod; parameters: readonly Parameter[] };
+
+function performerFor({ type, method, parameters }: QueryTarget) {
+    return async (input: unknown, context: ExecutionContext, options: QueryOptions): Promise<unknown> => {
         const values = input as Record<string, unknown>;
         const scope = currentServices();
         const arguments_ = await Promise.all(parameters.map(async parameter => {
             if (parameter.kind === 'callerIdentity') return requireCallerIdentity(parameter, context);
-            const value = parameter.kind === 'service' ?
-                parameter.optional && !scope.registry.hasRegistration(parameter.token) ? null : await scope.resolve(parameter.token) :
-                parameter.kind === 'options' ? options : decode(parameter.type, values[parameter.name], parameter.element);
+            const value = resolvesService(parameter, scope) ? await scope.resolve(parameter.token) : suppliedValue(parameter, values, options);
             throwIfCanceled(context, 'Query canceled');
             return value;
         }));
         throwIfCanceled(context, 'Query canceled');
         return method.apply(type, arguments_);
     };
+}
+
+function snapshotPerformerFor(target: QueryTarget, declaration: QueryMetadata) {
+    const perform = performerFor(target);
+    return async (input: unknown, context: ExecutionContext, options: QueryOptions): Promise<unknown> => {
+        const value = await perform(input, context, options);
+        if (isStream(value)) {
+            // Await cleanup and throw here; an extra async hop would delay the rejection callers observe.
+            const rejection = new SnapshotStreamError(`Snapshot query ${target.type.name}.${target.name} returned an observable`, value);
+            try { if (!isServiceInstance(currentServices().registry, value)) await releaseSnapshotStream(value); }
+            catch (error) { throw cleanupFailure(rejection, error); }
+            throw rejection;
+        }
+        validateGeneratedReturn(`${target.type.name}.${target.name}`, declaration.result, value);
+        return value;
+    };
+}
+
+function methodFor(type: ClassType, name: string): QueryMethod {
+    const method: unknown = Reflect.get(type, name);
+    if (typeof method !== 'function') throw new Error(`Query ${type.name}.${name} requires a static method`);
+    return method as QueryMethod;
+}
+
+function compileQuery(type: ClassType, namespace: string, [name, declaration]: readonly [string, QueryMetadata],
+    graph?: ModelGraphValidator, tenantParameter?: string): CompiledQuery {
+    const metadata = ownMetadata(type);
+    const method = methodFor(type, name);
+    const parameters = parametersFor(type, name, declaration, method);
+    throwIfInvalidReturn(type, name, declaration);
+    const { shape, services, callerIdentities } = inputFor(type, name, parameters, tenantParameter);
+    const authorization = authorizationFor(type, name, metadata);
+    const target = { type, name, method, parameters };
+    const routeNamespace = metadata.namespace ?? namespace;
     const descriptor = {
-        name, namespace: [metadata.namespace ?? namespace, type.name].filter(Boolean).join('.'),
-        routeNamespace: metadata.namespace ?? namespace,
+        name, namespace: [routeNamespace, type.name].filter(Boolean).join('.'), routeNamespace,
         path: metadata.methodRoutes?.get(name) ?? metadata.path,
         summary: metadata.methodSummaries?.get(name), generatedReturn: declaration.result,
-        authorization, availability: metadata.availability, callerIdentities: callerIdentities.length ? callerIdentities : undefined, schema: z.object(shape), wireOutput: true, wireType: type,
+        authorization, availability: metadata.availability, callerIdentities: callerIdentities.length ? callerIdentities : undefined,
+        schema: z.object(shape), wireOutput: true, wireType: type,
         wireInputSchema: z.toJSONSchema(z.object(shape), { io: 'input' }), handlerDependencies: services,
-        validate: graph ? (input: unknown, context: { signal: AbortSignal; correlationId: string }) =>
-            validateInput(parameters, declaration, graph, input, context) : undefined
+        validate: graph ? (input: unknown, context: ValidationContext) =>
+            validateInput({ parameters, declaration, graph }, input, context) : undefined
     };
-    if (declaration.observable) return {
-        definition: { ...descriptor, observe: async (input, context, options) =>
-            await perform(input, context, options) as ObservableSource<unknown> },
-        dependencies: services, observable: true
-    };
-    return {
-        definition: { ...descriptor, perform: async (input, context, options) => {
-            const value = await perform(input, context, options);
-            if (value && typeof value === 'object' &&
-                (typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function' ||
-                    'subscribe' in value && typeof value.subscribe === 'function')) {
-                const rejection = new SnapshotStreamError(`Snapshot query ${type.name}.${name} returned an observable`, value);
-                try { if (!isServiceInstance(currentServices().registry, value)) await releaseSnapshotStream(value); }
-                catch (error) {
-                    throw new AggregateError([rejection, error], `${rejection.message}; stream cleanup failed: ${String(error)}`, { cause: error });
-                }
-                throw rejection;
-            }
-            validateGeneratedReturn(`${type.name}.${name}`, declaration.result, value);
-            return value;
-        } },
-        dependencies: services, observable: false
-    };
+    if (declaration.observable) {
+        const perform = performerFor(target);
+        return {
+            definition: { ...descriptor, observe: async (input, context, options) =>
+                await perform(input, context, options) as ObservableSource<unknown> },
+            dependencies: services, observable: true
+        };
+    }
+    return { definition: { ...descriptor, perform: snapshotPerformerFor(target, declaration) }, dependencies: services, observable: false };
 }
 
 /** Compile static read-model queries onto Arc's query pipelines. */
@@ -187,5 +258,5 @@ export function compileQueries(type: ClassType, namespace: string, graph?: Model
     tenantParameter?: string): CompiledQuery[] {
     const metadata = ownMetadata(type);
     if (!metadata.readModel) throw new Error(`Not an Arc read model: ${type.name}`);
-    return [...metadata.queryMethods ?? []].map(([name, declaration]) => compileQuery(type, namespace, name, declaration, graph, tenantParameter));
+    return [...metadata.queryMethods ?? []].map(entry => compileQuery(type, namespace, entry, graph, tenantParameter));
 }

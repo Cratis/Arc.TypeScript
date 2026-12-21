@@ -34,7 +34,7 @@ const introspection = z.object({ enabled: boolean.optional(), requireAuthenticat
 const switching = z.object({ allowTenantSwitching: boolean.optional(), allowRehearsalSwitching: boolean.optional() });
 // Environment variables bind an array as a section keyed by index (`Keys__0__KeyId`).
 const indexed = (value: unknown): unknown => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    if (!isSection(value)) return value;
     const entries = Object.entries(value);
     if (!entries.every(([key]) => /^(0|[1-9]\d*)$/.test(key))) return value;
     return entries.sort(([left], [right]) => Number(left) - Number(right)).map(([, item]) => item);
@@ -118,7 +118,23 @@ function merge(target: Section, source: Section): void {
         else target[key] = value;
     }
 }
-function warnUnknown(root: Section, logger?: (error: unknown, correlationId: string) => void): void {
+type UnknownKeyLogger = (error: unknown, correlationId: string) => void;
+function reportUnknownKeys(section: Section, allowed: readonly string[], path: string, logger: UnknownKeyLogger): void {
+    for (const key of Object.keys(section)) if (!allowed.includes(key)) logger(new Error(`Unknown Cratis configuration key: ${path}:${key}`), '');
+}
+function reportUnknownChildKeys(parent: Section, children: Record<string, { shape: object }>, path: string, logger: UnknownKeyLogger): void {
+    for (const [nested, childSchema] of Object.entries(children)) {
+        const child = parent[nested];
+        if (isSection(child)) reportUnknownKeys(child, Object.keys(childSchema.shape), `${path}:${nested}`, logger);
+    }
+}
+function warnUnknownNestedArc(section: Section, logger: UnknownKeyLogger): void {
+    reportUnknownChildKeys(section, { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching,
+        forwardedIdentity, onBehalfOf }, 'Cratis:Arc', logger);
+    const forwarded = section.forwardedIdentity;
+    if (isSection(forwarded)) reportUnknownChildKeys(forwarded, { clientCertificate, v2: forwardedIdentityV2 }, 'Cratis:Arc:forwardedIdentity', logger);
+}
+function warnUnknown(root: Section, logger?: UnknownKeyLogger): void {
     if (!logger || !isSection(root.Cratis)) return;
     const cratis = root.Cratis;
     const known: readonly [string, readonly string[]][] = [
@@ -128,42 +144,35 @@ function warnUnknown(root: Section, logger?: (error: unknown, correlationId: str
     for (const [name, keys] of known) {
         const section = cratis[name];
         if (!isSection(section)) continue;
-        for (const key of Object.keys(section)) if (!keys.includes(key)) logger(new Error(`Unknown Cratis configuration key: Cratis:${name}:${key}`), '');
-        if (name !== 'Arc') continue;
-        const nestedSections = { correlationId: arc.shape.correlationId.unwrap(), tenancy, generatedApis, query, hosting, introspection, switching,
-            forwardedIdentity, onBehalfOf };
-        for (const [nested, childSchema] of Object.entries(nestedSections)) {
-            const child = section[nested];
-            if (!isSection(child)) continue;
-            const allowed = Object.keys(childSchema.shape);
-            for (const key of Object.keys(child)) if (!allowed.includes(key))
-                logger(new Error(`Unknown Cratis configuration key: Cratis:Arc:${nested}:${key}`), '');
-        }
-        const forwarded = section.forwardedIdentity;
-        for (const [nested, childSchema] of Object.entries({ clientCertificate, v2: forwardedIdentityV2 })) {
-            const child = isSection(forwarded) ? forwarded[nested] : undefined;
-            if (!isSection(child)) continue;
-            for (const key of Object.keys(child)) if (!Object.keys(childSchema.shape).includes(key))
-                logger(new Error(`Unknown Cratis configuration key: Cratis:Arc:forwardedIdentity:${nested}:${key}`), '');
-        }
+        reportUnknownKeys(section, keys, `Cratis:${name}`, logger);
+        if (name === 'Arc') warnUnknownNestedArc(section, logger);
     }
 }
-function readSettings(file: string): Section {
-    let source: string;
-    try { source = readFileSync(file, 'utf8'); }
+function readSettingsSource(file: string): string | undefined {
+    try { return readFileSync(file, 'utf8'); }
     catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
         throw error;
     }
-    let raw: unknown;
-    let invalidPosition: string | undefined;
-    let invalidJson = false;
-    try { raw = JSON.parse(source) as unknown; }
-    catch (error) {
-        invalidJson = true;
-        invalidPosition = /position (\d+)/.exec((error as Error).message)?.[1];
-    }
-    if (invalidJson) throw new Error(`Invalid JSON configuration in ${file}${invalidPosition ? ` at position ${invalidPosition}` : ''}`);
+}
+type ParsedSettings = { readonly valid: true; readonly value: unknown } | { readonly valid: false; readonly position: string | undefined };
+function tryParseSettings(source: string): ParsedSettings {
+    try { return { valid: true, value: JSON.parse(source) as unknown }; }
+    catch (error) { return { valid: false, position: /position (\d+)/.exec((error as Error).message)?.[1] }; }
+}
+function parseSettings(source: string, file: string): unknown {
+    const parsed = tryParseSettings(source);
+    if (!parsed.valid) throw new Error(`Invalid JSON configuration in ${file}${parsed.position ? ` at position ${parsed.position}` : ''}`);
+    return parsed.value;
+}
+function boundSections(cratis: Section): Section {
+    return Object.fromEntries(Object.entries(cratis).filter(([key]) =>
+        ['arc', 'chronicle', 'mongodb'].includes(key.toLowerCase())));
+}
+function readSettings(file: string): Section {
+    const source = readSettingsSource(file);
+    if (source === undefined) return {};
+    const raw = parseSettings(source, file);
     if (!isSection(raw)) throw new Error(`Cratis configuration in ${file} must be an object`);
     // Other applications' settings may contain duplicate or incompatible keys: do not bind them.
     const roots = Object.entries(raw).filter(([key]) => key.toLowerCase() === 'cratis');
@@ -171,37 +180,46 @@ function readSettings(file: string): Section {
     const cratis = roots[0]?.[1];
     if (cratis === undefined) return {};
     if (!isSection(cratis)) return { Cratis: cratis };
-    const sections = Object.fromEntries(Object.entries(cratis).filter(([key]) =>
-        ['arc', 'chronicle', 'mongodb'].includes(key.toLowerCase())));
-    return normalize({ Cratis: sections }) as Section;
+    return normalize({ Cratis: boundSections(cratis) }) as Section;
+}
+function ensureSection(root: Section, path: readonly string[]): Section {
+    let current = root;
+    for (const part of path) {
+        if (!current[part]) current[part] = {};
+        current = current[part] as Section;
+    }
+    return current;
+}
+function readEnvironmentOverrides(env: NodeJS.ProcessEnv): Section {
+    const overrides: Section = {};
+    for (const [key, value] of Object.entries(env)) {
+        if (!/^cratis__/i.test(key) || value === undefined) continue;
+        const parts = key.split('__').map(part => names[part.toLowerCase()] ?? part);
+        const current = ensureSection(overrides, parts.slice(0, -1));
+        const field = parts.at(-1)!;
+        current[field] = field === 'resolverType' ? value.toLowerCase() : value;
+    }
+    return overrides;
+}
+function readEnvironmentSettings(path: string, env: NodeJS.ProcessEnv): Section | undefined {
+    const environment = configurationEnvironment(env);
+    if (environment && !/[/\\]/.test(environment)) return readSettings(join(dirname(path), `appsettings.${environment}.json`));
+    return undefined;
+}
+function describeIssue(issue: z.core.$ZodIssue): string {
+    return [...issue.path, issue.message === 'Invalid input' ? 'invalid value' : issue.message].join('.');
 }
 /** Read appsettings.json, its environment variant and double-underscore environment overrides (Node only). */
 export function loadConfiguration(file: string | URL = 'appsettings.json', env: NodeJS.ProcessEnv = process.env,
     logger?: (error: unknown, correlationId: string) => void): CratisConfiguration {
     const path = file instanceof URL ? fileURLToPath(file) : file;
     const merged = readSettings(path);
-    const environment = configurationEnvironment(env);
-    if (environment && !/[/\\]/.test(environment)) {
-        const environmentSettings = readSettings(join(dirname(path), `appsettings.${environment}.json`));
-        merge(merged, environmentSettings);
-    }
-    const overrides: Section = {};
-    for (const [key, value] of Object.entries(env)) {
-        if (!/^cratis__/i.test(key) || value === undefined) continue;
-        const parts = key.split('__').map(part => names[part.toLowerCase()] ?? part);
-        let current = overrides;
-        for (const part of parts.slice(0, -1)) {
-            if (!current[part]) current[part] = {};
-            current = current[part] as Section;
-        }
-        const field = parts.at(-1)!;
-        current[field] = field === 'resolverType' ? value.toLowerCase() : value;
-    }
-    merge(merged, overrides);
+    const environmentSettings = readEnvironmentSettings(path, env);
+    if (environmentSettings) merge(merged, environmentSettings);
+    merge(merged, readEnvironmentOverrides(env));
     warnUnknown(merged, logger);
     // Zod reports paths, never configuration values (which may contain credentials).
     const result = schema.safeParse(merged);
-    if (!result.success) throw new Error(`Invalid Cratis configuration: ${result.error.issues.map(issue =>
-        [...issue.path, issue.message === 'Invalid input' ? 'invalid value' : issue.message].join('.')).join('; ')}`);
+    if (!result.success) throw new Error(`Invalid Cratis configuration: ${result.error.issues.map(describeIssue).join('; ')}`);
     return result.data;
 }

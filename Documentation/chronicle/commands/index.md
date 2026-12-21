@@ -75,6 +75,10 @@ handle() {
 }
 ```
 
+Each schedule supplies its own `eventSourceId`. If you omit `eventSourceType`, `eventStreamType`, `eventStreamId`, or `subject`,
+Arc uses the [command's default](event-metadata.md#set-command-wide-defaults) for that field. An explicit schedule value wins
+for that field. Schedules do not inherit a registered event source definition.
+
 The key names the schedule and is unique in the event sequence. The scheduled event is frozen when the command runs, so it carries
 what it needs, and event types with personal or protected data are refused. Everything the append refuses refuses the schedules
 too, and everything a schedule refuses refuses the command with a `schedulesRefused` validation result; a key that is being

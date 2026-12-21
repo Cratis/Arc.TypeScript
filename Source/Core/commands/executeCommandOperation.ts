@@ -76,6 +76,26 @@ async function preflight<S extends z.ZodType, T>(definition: CommandDefinition<S
     }
 }
 
+/** Turn a provider outcome into the value handed to the handler and, when it stops the command, its result. */
+function classifyProvided(provided: unknown, context: CommandContext): { provided: unknown; result?: CommandResult } {
+    if (!isOutcome(provided)) return { provided };
+    if (provided.kind === 'denied') return { provided,
+        result: commandResult(context, { isAuthorized: false, authorizationFailureReason: provided.reason }) };
+    if (provided.kind === 'validation') return { provided: undefined, result: commandResult(context, {
+        validationResults: provided.results.filter(item => item.severity > context.allowedSeverity)
+    }) };
+    return { provided: provided.value };
+}
+
+function canceledResponse<S extends z.ZodType, T>(definition: CommandDefinition<S, T>, context: CommandContext, handled: unknown,
+    options: ArcOptions): CommandResult | undefined {
+    // Only an inline-commit definition can promise that its validated return value is the client response.
+    // Other acknowledged commits still require response-handler classification, which cancellation forbids.
+    const inlineCommit = definition[inlineCommitClientResponse] === true && hasAcknowledgedCommandCommit(context);
+    return completedCommandResponse(context, flattenCommandResponse(handled),
+        !inlineCommit && !!options.commandResponseValueHandlers?.length);
+}
+
 async function handle<S extends z.ZodType, T>(definition: CommandDefinition<S, T>, value: z.output<S>, context: CommandContext,
     scopes: CommandExecutionScope[], options: ArcOptions): Promise<{
         result: CommandResult; journal?: CommandOperationExecution; prepared: boolean; failure?: { error: unknown }
@@ -96,31 +116,58 @@ async function handle<S extends z.ZodType, T>(definition: CommandDefinition<S, T
         throwIfCanceled(context, 'Command canceled');
         provided = await definition.provide(value, context);
         throwIfCanceled(context, 'Command canceled');
-        if (isOutcome(provided)) {
-            if (provided.kind === 'denied') result = commandResult(context,
-                { isAuthorized: false, authorizationFailureReason: provided.reason });
-            else if (provided.kind === 'validation') {
-                result = commandResult(context, {
-                    validationResults: provided.results.filter(item => item.severity > context.allowedSeverity)
-                });
-                provided = undefined;
-            } else provided = provided.value;
-        }
+        const classified = classifyProvided(provided, context);
+        provided = classified.provided;
+        if (classified.result) result = classified.result;
     }
     if (!result.isSuccess) return { result, prepared: false };
     throwIfCanceled(context, 'Command canceled');
     const handled = await definition.handle(value, context, provided);
     if (context.signal.aborted) {
-        // Only an inline-commit definition can promise that its validated return value is the client response.
-        // Other acknowledged commits still require response-handler classification, which cancellation forbids.
-        const inlineCommit = definition[inlineCommitClientResponse] === true && hasAcknowledgedCommandCommit(context);
-        const response = completedCommandResponse(context, flattenCommandResponse(handled),
-            !inlineCommit && !!options.commandResponseValueHandlers?.length);
+        const response = canceledResponse(definition, context, handled, options);
         if (response) return { result: response, prepared: true };
     }
     throwIfCanceled(context, 'Command canceled');
     const { result: response, journal, failure } = await prepareCommandResponse(handled, context, scopes, options);
     return { result: response, journal, prepared: true, failure };
+}
+
+function checkClientOutput<S extends z.ZodType, T>(definition: CommandDefinition<S, T>, context: CommandContext,
+    result: CommandResult, snapshot: CommandFailureSnapshot): CommandResult {
+    if (!definition.clientOutput || !result.isSuccess) return result;
+    try { result.response = assertClientOutput(definition.clientOutput.output, result.response); }
+    catch (error) { result = commandFailure(context, error, result); snapshot.capture(result); }
+    return result;
+}
+
+function settleCommitDisposition(scopes: readonly CommandExecutionScope[], context: CommandContext, result: CommandResult,
+    snapshot: CommandFailureSnapshot): { commit: CommandCommitDisposition; result: CommandResult } {
+    let commit: CommandCommitDisposition = CommandCommitDisposition.Unknown;
+    try { commit = disposition(scopes, context); }
+    catch (error) { result = commandFailure(context, error, result); snapshot.capture(result); }
+    if (result.isSuccess && (commit === CommandCommitDisposition.Unknown || commit === CommandCommitDisposition.Mixed)) {
+        result = commandFailure(context, new Error(`Command commit disposition is ${commit}`), result);
+        snapshot.capture(result);
+    }
+    return { commit, result };
+}
+
+function recoveryMessages(snapshot: CommandFailureSnapshot, result: CommandResult): string[] {
+    const messages = snapshot.original?.exceptionMessages ?? result.exceptionMessages;
+    return !result.isSuccess && !messages.length ? ['Command failed'] : messages;
+}
+
+function finishPreparedResponse<S extends z.ZodType, T>(definition: CommandDefinition<S, T>, result: CommandResult,
+    snapshot: CommandFailureSnapshot): void {
+    if (definition.encodeResponse && result.isSuccess) result.response = definition.encodeResponse(result.response);
+    if (definition.clientOutput && result.isSuccess) result.response = assertClientOutput(definition.clientOutput.output, result.response);
+    snapshot.capture(result);
+}
+
+function assertOperationsMayStart(scopes: readonly CommandExecutionScope[], context: CommandContext): void {
+    const before = disposition(scopes, context);
+    if (before !== CommandCommitDisposition.NoCommit && before !== CommandCommitDisposition.NotCommitted)
+        throw new Error('Operations cannot start after an early, unknown, or mixed business commit');
 }
 
 async function completeScopes<S extends z.ZodType, T>(definition: CommandDefinition<S, T>, context: CommandContext,
@@ -136,20 +183,11 @@ async function completeScopes<S extends z.ZodType, T>(definition: CommandDefinit
         snapshot.capture(result);
     }
     if (journal) result = snapshot.restore(result);
-    if (definition.clientOutput && result.isSuccess) {
-        try { result.response = assertClientOutput(definition.clientOutput.output, result.response); }
-        catch (error) { result = commandFailure(context, error, result); snapshot.capture(result); }
-    }
+    result = checkClientOutput(definition, context, result, snapshot);
     if (journal) {
-        let commit: CommandCommitDisposition = CommandCommitDisposition.Unknown;
-        try { commit = disposition(scopes, context); }
-        catch (error) { result = commandFailure(context, error, result); snapshot.capture(result); }
-        if (result.isSuccess && (commit === CommandCommitDisposition.Unknown || commit === CommandCommitDisposition.Mixed)) {
-            result = commandFailure(context, new Error(`Command commit disposition is ${commit}`), result);
-            snapshot.capture(result);
-        }
-        const messages = snapshot.original?.exceptionMessages ?? result.exceptionMessages;
-        const recovery = await journal.recover(commit, !result.isSuccess && !messages.length ? ['Command failed'] : messages, source);
+        const settled = settleCommitDisposition(scopes, context, result, snapshot);
+        result = settled.result;
+        const recovery = await journal.recover(settled.commit, recoveryMessages(snapshot, result), source);
         setCommandRecovery(result, recovery, journal.outcomes);
     }
     return result;
@@ -173,17 +211,10 @@ export async function executeCommandOperation<S extends z.ZodType, T>(definition
             const handled = await handle(definition, value, context, scopes, options);
             ({ result, journal } = handled);
             if (handled.failure) throw handled.failure.error;
-            if (handled.prepared) {
-                if (definition.encodeResponse && result.isSuccess) result.response = definition.encodeResponse(result.response);
-                if (definition.clientOutput && result.isSuccess)
-                    result.response = assertClientOutput(definition.clientOutput.output, result.response);
-                snapshot.capture(result);
-            }
+            if (handled.prepared) finishPreparedResponse(definition, result, snapshot);
             if (journal && result.isSuccess) {
                 throwIfCanceled(context, 'Command canceled');
-                const before = disposition(scopes, context);
-                if (before !== CommandCommitDisposition.NoCommit && before !== CommandCommitDisposition.NotCommitted)
-                    throw new Error('Operations cannot start after an early, unknown, or mixed business commit');
+                assertOperationsMayStart(scopes, context);
                 source = CommandOperationFailureSource.Execution;
                 throwIfCanceled(context, 'Command canceled');
                 await journal.execute(context);

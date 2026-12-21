@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import { authorizationRequirements } from './authorizationRequirements.js';
-import { declarationOf, registerManifestRole, roleDeclarationsFor } from './roleDeclarations.js';
+import { declarationOf, definedRole, registerManifestRole, roleDeclarationsFor, roleNamesFor } from './roleDeclarations.js';
 import type { Authorization } from './Authorization.js';
 import type { RoleDeclaration, RoleReference } from './Role.js';
 
@@ -54,6 +54,19 @@ function operationOf(source: ManifestSource): AuthorizationManifestOperation {
     };
 }
 
+const manifests = new WeakMap<object, AuthorizationManifest>();
+
+/** Remember the manifest a server validated at startup, so later declarations elsewhere in the process do not change it. */
+export function rememberAuthorizationManifest(server: object, manifest: AuthorizationManifest): AuthorizationManifest {
+    manifests.set(server, manifest);
+    return manifest;
+}
+
+/** The manifest a server validated at startup. */
+export function authorizationManifestOf(server: object): AuthorizationManifest | undefined {
+    return manifests.get(server);
+}
+
 /**
  * Build the authorization manifest.
  *
@@ -65,11 +78,18 @@ export function authorizationManifest(operations: readonly ManifestSource[], dec
     const sources = operations.filter(operation => !operation.internal);
     const requirements = sources.flatMap(operation => authorizationRequirements(operation.authorization));
     const roles = new Map<string, RoleDeclaration>();
-    for (const declaration of [...declared.map(declarationOf), ...requirements.flatMap(roleDeclarationsFor)])
+    const named = declared.filter((reference): reference is string => typeof reference === 'string');
+    const typed = declared.filter(reference => typeof reference !== 'string').map(declarationOf);
+    for (const declaration of [...typed, ...requirements.flatMap(roleDeclarationsFor)])
         registerManifestRole(roles, declaration);
+    // A role referenced by name takes the declaration made for it with `defineRole`, which must agree with any the application attaches.
+    for (const name of new Set([...named, ...requirements.flatMap(roleNamesFor)])) {
+        const declaration = definedRole(name);
+        if (declaration) registerManifestRole(roles, declaration);
+    }
     const listed = sources.map(operationOf)
         .sort((a, b) => ordinal(a.kind, b.kind) || ordinal(a.name, b.name));
-    for (const operation of listed) for (const name of operation.roles)
+    for (const name of [...named, ...listed.flatMap(operation => operation.roles)])
         if (!roles.has(name)) roles.set(name, declarationOf(name));
     return { roles: [...roles.values()].sort((a, b) => ordinal(a.name, b.name)), operations: listed };
 }

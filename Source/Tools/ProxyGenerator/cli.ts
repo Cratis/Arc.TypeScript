@@ -17,28 +17,40 @@ const usage = 'Usage: arc-proxygenerator --project <tsconfig> --artifacts <folde
     ' [--scalar-concept-subclasses]' +
     ' [--type-mapping <Type>=<package>[#<export>]]...';
 
+const manifestLimit = 4 * 1024 * 1024;
+
+function isInvalidManifestUsage(manifestPath: string | undefined, outputRoot: string | undefined, extra: string | undefined): boolean {
+    return !manifestPath || !outputRoot || !!extra || !isAbsolute(manifestPath) || !isAbsolute(outputRoot);
+}
+
+const hasProjectArgument = (): boolean => process.argv.slice(2).some(value => value === '--project' || value.startsWith('--project='));
+
+function assertCheckable(metadata: string | undefined, watch: boolean | undefined): void {
+    if (!metadata || watch) throw new Error('--check-metadata requires --metadata and cannot watch');
+}
+
 async function generateManifest(): Promise<void> {
     const [manifestPath, outputRoot, extra] = process.argv.slice(2);
-    if (!manifestPath || !outputRoot || extra || !isAbsolute(manifestPath) || !isAbsolute(outputRoot))
+    if (isInvalidManifestUsage(manifestPath, outputRoot, extra))
         throw new Error('Usage: arc-proxygenerator <absolute-manifest.json> <existing-absolute-output-directory>');
-    if ((await stat(manifestPath)).size > 4 * 1024 * 1024) throw new Error('Client manifest exceeds 4 MiB input limit');
-    const source = await readFile(manifestPath, 'utf8');
-    if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error('Client manifest exceeds 4 MiB input limit');
-    const changed = await generateClient(JSON.parse(source) as unknown, outputRoot);
+    if ((await stat(manifestPath!)).size > manifestLimit) throw new Error('Client manifest exceeds 4 MiB input limit');
+    const source = await readFile(manifestPath!, 'utf8');
+    if (Buffer.byteLength(source) > manifestLimit) throw new Error('Client manifest exceeds 4 MiB input limit');
+    const changed = await generateClient(JSON.parse(source) as unknown, outputRoot!);
     process.stdout.write(`Generated ${changed.length} changed client file(s)\n`);
 }
 
 async function main(): Promise<void> {
     if (process.argv.includes('--help')) { process.stdout.write(`${usage}\n`); return; }
-    if (!process.argv.slice(2).some(value => value === '--project' || value.startsWith('--project='))) {
+    if (!hasProjectArgument()) {
         await generateManifest();
         return;
     }
     const { configuration, watch, checkMetadata } = parseSourceOptions(process.argv.slice(2), usage);
     if (checkMetadata) {
-        if (!configuration.metadata || watch) throw new Error('--check-metadata requires --metadata and cannot watch');
-        await checkGeneratedMetadata(configuration.metadata,
-            renderGeneratedMetadata(configuration.project, configuration.artifacts, configuration.metadata));
+        assertCheckable(configuration.metadata, watch);
+        await checkGeneratedMetadata(configuration.metadata!,
+            renderGeneratedMetadata(configuration.project, configuration.artifacts, configuration.metadata!));
         process.stdout.write('Generated artifact metadata is current (1 module)\n');
         return;
     }

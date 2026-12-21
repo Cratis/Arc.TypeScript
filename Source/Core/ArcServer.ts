@@ -30,7 +30,7 @@ import type { ForwardedIdentityHop } from './authentication/forwardedIdentity/ho
 import { validateOptions, validateRegistryOptions, validateTransportOptions } from './validateOptions.js';
 import { handleRequest } from './http/handleRequest.js';
 import { createRouteTable } from './http/createRouteTable.js';
-import { authorizationManifest } from './authorization/authorizationManifest.js';
+import { authorizationManifest, rememberAuthorizationManifest } from './authorization/authorizationManifest.js';
 import { resolveDiscoveryAccess } from './introspection/resolveDiscoveryAccess.js';
 import type { DiscoveryAccess } from './introspection/DiscoveryAccess.js';
 import { renderOpenApi } from './openApi/renderOpenApi.js';
@@ -144,8 +144,9 @@ export class ArcServer {
         } : undefined);
         this.commands = table.commands;
         this.queries = table.queries;
-        // Conflicting role declarations in one application are a startup error, not a first-request error.
-        authorizationManifest([...this.commands, ...this.queries], options.roles);
+        // Conflicting role declarations in one application are a startup error, not a first-request error,
+        // and the manifest served later is the one validated here.
+        rememberAuthorizationManifest(this, authorizationManifest([...this.commands, ...this.queries], options.roles));
         if (options.availability) this.#availability = new AvailabilityService(options.availability, [...table.commands, ...table.queries],
             options.generatedApis?.segmentsToSkipForRoute ?? 0);
         this.#commandsByName = new Map(this.commands.map(operation => [operation.fullyQualifiedName, operation]));

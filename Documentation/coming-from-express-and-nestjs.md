@@ -68,7 +68,7 @@ export class TasksController {
 
 ## The same thing in Arc
 
-The [Tasks sample](https://github.com/Cratis/Arc.TypeScript/tree/main/Samples/Tasks/Features/Tasks) splits it by what each piece does:
+The [Tasks sample](https://github.com/Cratis/Arc.TypeScript/tree/main/Samples/Tasks/Features/Tasks) puts task registration in a command and the list in a read model. The application service still stores and returns the tasks:
 
 ```typescript title="Arc for TypeScript"
 @command()
@@ -104,6 +104,8 @@ export class TaskItem {
 The imports and the `TaskId`, `TaskTitle`, and `Tasks` types are in the linked sample. The sample's [generated metadata](proxy-generation/generated-artifact-metadata.md) binds `handle(tasks: Tasks)` to the `Tasks` service; without it, add `@inject(Tasks)`. [Your first command](getting-started/your-first-command.md) shows every file.
 
 ## What changed and why
+
+Arc supplies the HTTP binding, validation, and client integration mapped below. You still implement the command's work and the service it calls. These excerpts compare responsibilities, not complete host setup or feature-for-feature parity.
 
 | You wrote | Arc gives you |
 | --- | --- |

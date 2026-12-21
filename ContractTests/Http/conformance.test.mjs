@@ -26,7 +26,16 @@ const query = (status, extra = {}, id = correlationId) => ({
     isAuthorized: status !== 403 && status !== 401, isValid: status !== 400, hasExceptions: status === 500,
     validationResults: [], exceptionMessages: [], exceptionStackTrace: '', ...extra
 });
+// The pinned .NET 22.45.0 reference predates notReadyHint.
+const pendingSnapshot = { isReady: false };
+const pendingTypeScriptSnapshot = { ...pendingSnapshot,
+    notReadyHint: 'No result is available for this request yet. Repeat the request with the query-string parameter ' +
+        "'waitForFirstResult=true' to wait for the first available result ('waitForFirstResultTimeout=<seconds>' overrides the 30-second default)."
+};
+const netPendingResponse = { status: 202, body: query(202, pendingSnapshot) };
+const tsPendingResponse = { status: 202, body: query(202, pendingTypeScriptSnapshot) };
 const rule = { severity: 3, message: 'Value is required', members: ['value'], reason: 'rule' };
+const generatedValidation = command(400, { validationResults: [rule] }, '<generated UUID>');
 const malformedDotNet = { severity: 3, message: 'The request body could not be read or is not valid for this command.', members: [], reason: 'malformedRequest' };
 const malformedTypeScript = { severity: 3, message: 'Malformed request', members: [], reason: 'malformedRequest' };
 const netReaderFailure = query(400, { isValid: true, hasExceptions: true, exceptionMessages: [
@@ -478,12 +487,10 @@ test('published .NET and built TypeScript HTTP contract', async t => {
         await parity('observable current-value snapshot returns 200', 'GET', '/api/fixture-stream/current', undefined, {
             status: 200, body: query(200, { data: { value: 'ready' } })
         });
-        await parity('observable pending snapshot returns 202', 'GET', '/api/fixture-stream/pending', undefined, {
-            status: 202, body: query(202, { isReady: false })
-        });
-        await parity('observable first emission is pending without a wait', 'GET', '/api/fixture-stream/first', undefined, {
-            status: 202, body: query(202, { isReady: false })
-        });
+        await divergence('observable pending snapshot returns 202, with a wait hint in TypeScript',
+            'GET', '/api/fixture-stream/pending', undefined, netPendingResponse, tsPendingResponse);
+        await divergence('observable first emission is pending without a wait, with a wait hint in TypeScript',
+            'GET', '/api/fixture-stream/first', undefined, netPendingResponse, tsPendingResponse);
         await parity('observable wait receives the first emission', 'GET',
             '/api/fixture-stream/first?waitForFirstResult=true&waitForFirstResultTimeout=1', undefined, {
                 status: 200, body: query(200, { data: { value: 'first' } })
@@ -826,7 +833,7 @@ test('published .NET and built TypeScript HTTP contract', async t => {
                 query(500, { exceptionMessages: netReaderFailure.exceptionMessages }, alternateId),
                 query(500, { exceptionMessages: tsReaderFailure.exceptionMessages }, alternateId)],
             ['query 202', 'GET', '/api/fixture-stream/pending', undefined,
-                query(202, { isReady: false }, alternateId), query(202, { isReady: false }, alternateId)]
+                query(202, pendingSnapshot, alternateId), query(202, pendingTypeScriptSnapshot, alternateId)]
         ]) {
             await t.test(`supplied correlation ID echoes on ${name}`, async () => {
                 const [net, ts] = await send(method, path, body, { 'X-Correlation-ID': alternateId, ...headers });
@@ -838,19 +845,20 @@ test('published .NET and built TypeScript HTTP contract', async t => {
             });
         }
         for (const [name, incoming] of [['zero UUID', '00000000-0000-0000-0000-000000000000'], ['missing header', undefined]]) {
-            for (const [status, method, path, body, envelope] of [
-                [400, 'POST', '/api/echo-value/validate', { value: '' }, command(400, { validationResults: [rule] }, '<generated UUID>')],
-                [202, 'GET', '/api/fixture-stream/pending', undefined, query(202, { isReady: false }, '<generated UUID>')]
+            for (const [status, method, path, body, netExpected, tsExpected] of [
+                [400, 'POST', '/api/echo-value/validate', { value: '' }, generatedValidation, generatedValidation],
+                [202, 'GET', '/api/fixture-stream/pending', undefined,
+                    query(202, pendingSnapshot, '<generated UUID>'), query(202, pendingTypeScriptSnapshot, '<generated UUID>')]
             ]) {
                 await t.test(`${name} generates correlated ${status} envelope`, async () => {
                     const headers = incoming === undefined ? {} : { 'X-Correlation-ID': incoming };
                     const [net, ts] = await Promise.all([
                         request(dotnet.url, method, path, body, headers), request(typescript.url, method, path, body, headers)
                     ]);
-                    for (const [label, actual] of [['.NET', net], ['TypeScript', ts]]) {
+                    for (const [label, actual, expected] of [['.NET', net, netExpected], ['TypeScript', ts, tsExpected]]) {
                         const normalized = normalize(actual, { randomCorrelation: true, headers: [correlationHeader, 'content-type'] });
                         assert.equal(actual.status, status, label);
-                        assert.deepEqual(normalized.body, envelope, label);
+                        assert.deepEqual(normalized.body, expected, label);
                     }
                 });
             }
