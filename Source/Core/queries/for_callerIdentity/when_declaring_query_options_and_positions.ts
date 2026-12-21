@@ -175,3 +175,14 @@ describe('when the method parameter at a caller-identity position cannot be veri
         });
     }
 });
+
+for (const [label, names] of [['a repeated name', ['callerId', 'callerId']], ['two spellings of one name', ['caller_id', 'callerId']]] as const) {
+    describe(`when the method repeats a caller-identity parameter with ${label}`, () => {
+        it('should refuse registration', () => {
+            // Only a sloppy-mode function can repeat a parameter name; the last one binds at runtime.
+            // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+            const method = new Function(...names, 'return callerId;') as (...parameters: never[]) => unknown;
+            (register(() => [callerIdentity('callerId', 'id'), argument('other', String)], method) !== undefined).should.equal(true);
+        });
+    });
+}
