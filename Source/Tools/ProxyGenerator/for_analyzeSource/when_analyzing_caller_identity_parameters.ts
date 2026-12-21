@@ -34,3 +34,12 @@ describe('when analyzing a caller identity declared in another position than its
     });
     it('should fail generation, naming the identity and its position', () => { (failure?.message ?? '').should.contain('owner').and.contain('position 2'); });
 });
+
+describe('when analyzing a caller identity whose name registration refuses', () => {
+    const invalid = resolve(import.meta.dirname, 'given/identity_invalid_name_project');
+    let failure: Error | undefined;
+    beforeEach(() => {
+        try { analyzeSource(resolve(invalid, 'tsconfig.json'), resolve(invalid, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
+    });
+    it('should fail generation, naming the identity', () => { (failure?.message ?? '').should.contain('CALLER-ID'); });
+});
