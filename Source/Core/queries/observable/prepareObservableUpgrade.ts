@@ -29,6 +29,8 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
     try {
         if (!await originAllowed(request.headers.get('origin'), request, native, server.options))
             return { status: 403 };
+        // The shared hub has no query at upgrade time, so tenancy and rehearsal are connection-level gates here.
+        // Each Subscribe checks the marked query's caller identity before entering the query pipeline.
         const marked = operation && isObservableOperation(operation) ? operation.callerIdentities : undefined;
         const resolved = await resolveConnectionContext(server, request, native, true, marked);
         if (resolved.authenticationFailed) return { status: 401 };

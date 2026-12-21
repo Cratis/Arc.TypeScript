@@ -43,20 +43,17 @@ function assertStringSlots(type: ClassType, name: string, parameters: readonly P
     });
 }
 
-/**
- * The value is injected by position, so the function's own parameter at a caller-identity slot must carry the declared name (spelled alike on the wire: `caller_id` and `callerId` are one name);
- * a reordered declaration would otherwise hand the claim to one parameter and the client's value to another. Names that cannot
- * be read from the source (destructuring, rest, native or bound functions) are not compared: position is authoritative.
- */
+/** Verify the method parameter for each positional caller-identity binding (`caller_id` and `callerId` are equivalent). */
 function assertCallerIdentityPositions(type: ClassType, name: string, parameters: readonly Parameter[],
     method: QueryMethod): void {
     if (!parameters.some(parameter => parameter.kind === 'callerIdentity')) return;
     const names = readParameterNames(method);
-    if (!names) return;
     parameters.forEach((parameter, index) => {
         if (parameter.kind !== 'callerIdentity') return;
-        const actualName = names[index];
-        if (actualName === undefined || canonicalKey(actualName) === canonicalKey(parameter.name)) return;
+        const actualName = names?.[index];
+        if (actualName === undefined)
+            throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: cannot verify the method parameter at position ${index + 1}`);
+        if (canonicalKey(actualName) === canonicalKey(parameter.name)) return;
         throw new Error(`Invalid caller identity parameter ${type.name}.${name}.${parameter.name}: it is declared at position ${index + 1}, where the method has parameter '${actualName}'`);
     });
 }
@@ -91,7 +88,7 @@ function parametersFor(type: ClassType, name: string, declaration: QueryMetadata
     const parameters = declaredParameters(type, name, declaration, method);
     assertParameterDeclarations(type, name, parameters);
     assertStringSlots(type, name, parameters);
-    if (!declaration.generated) assertCallerIdentityPositions(type, name, parameters, method);
+    assertCallerIdentityPositions(type, name, parameters, method);
     if (!isBound(method, parameters, declaration)) throw new Error(`Unbound parameters on ${type.name}.${name}`);
     if (declaration.argumentsModel && !matchesArgumentsModel(declaration.argumentsModel as WireType, parameters))
         throw new Error(`Query arguments model does not match ${type.name}.${name}`);

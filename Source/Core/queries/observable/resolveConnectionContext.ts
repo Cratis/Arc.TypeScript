@@ -20,6 +20,16 @@ import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
 export async function resolveConnectionContext(server: ArcServer, request: Request, native?: NativeRequestContext, webSocket = false,
     callerIdentities?: readonly CallerIdentityBinding[]):
     Promise<ResolvedConnectionContext> {
+    const identity = await authenticateConnection(server, request, native, webSocket);
+    if (identity.authenticationFailed) return identity;
+    // A query that reads the caller's identity refuses an unidentified caller before tenancy or rehearsals can answer first.
+    if (callerIdentityUnavailable(callerIdentities, identity.context)) return { ...identity, forbidden: true };
+    return { ...identity, context: await resolveConnectionScope(server, request, identity.context, native) };
+}
+
+/** Authenticate without resolving tenant or rehearsal, so hub controls can check the caller first. */
+export async function authenticateConnection(server: ArcServer, request: Request, native?: NativeRequestContext, webSocket = false):
+    Promise<Pick<ResolvedConnectionContext, 'context' | 'authenticationFailed'>> {
     let initial: ExecutionContext = {
         correlationId: correlation(request.headers.get(server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')),
         principal: undefined, tenantId: undefined, remoteAddress: native?.remoteAddress,
@@ -33,13 +43,15 @@ export async function resolveConnectionContext(server: ArcServer, request: Reque
         : await authenticate(request, server.options.authentication ?? []), request,
         { ...server.options, report: reason => server.options.logger?.(new Error(reason), initial.correlationId) });
     if (authentication.failed) return { context: initial, authenticationFailed: true };
-    // A query that reads the caller's identity refuses an unidentified caller before tenancy or rehearsals can answer first.
-    const withPrincipal = { ...initial, principal: authentication.principal };
-    if (callerIdentityUnavailable(callerIdentities, withPrincipal))
-        return { context: withPrincipal, authenticationFailed: false, forbidden: true };
-    const tenant = await resolveTenant(server.options, request, authentication.principal, native);
-    const identified = { ...initial, principal: authentication.principal, tenantId: tenant };
+    return { context: { ...initial, principal: authentication.principal }, authenticationFailed: false };
+}
+
+/** Complete tenant and rehearsal admission after authenticating the caller. */
+export async function resolveConnectionScope(server: ArcServer, request: Request, context: ExecutionContext, native?: NativeRequestContext):
+    Promise<ExecutionContext> {
+    const tenantId = await resolveTenant(server.options, request, context.principal, native);
+    const identified = { ...context, tenantId };
     // Throws RehearsalNotAllowed: a connection asking for a rehearsal it may not use is refused like an HTTP request.
     const rehearsal = await admitRehearsal(server, request, identified);
-    return { context: Object.freeze({ ...identified, rehearsal }), authenticationFailed: false };
+    return Object.freeze({ ...identified, rehearsal });
 }

@@ -20,10 +20,9 @@ function stripComments(source: string): string | undefined {
 }
 
 /**
- * The declared parameter names of a function, read from its source text. Returns undefined whenever they cannot be read with
- * certainty: native or bound functions, destructured or rest parameters, or anything the parser does not recognise.
- * A default value is tolerated and ignored. Names are those in the running code, so a minifier that renames parameters defeats
- * a name comparison; position stays authoritative for what is injected.
+ * Read the declared parameter names from a function's source. An unreadable signature yields no names; a native or bound
+ * function may present an empty list. Default values are ignored. The names are those in the running code, so preserve
+ * caller-identity parameter names when bundling or minifying.
  */
 export function readParameterNames(method: (...parameters: never[]) => unknown): readonly string[] | undefined {
     let source: string;

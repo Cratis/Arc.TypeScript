@@ -15,14 +15,16 @@ import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
 import type { NativeRequestTransport } from '../../http/NativeRequestTransport.js';
 import type { InitialSseSubscription } from './InitialSseSubscription.js';
 import { guardedHubOperation } from './guardedHubOperation.js';
-import { callerIdentityNames, callerIdentityUnavailable } from '../callerIdentity.js';
+import { callerIdentityNames, refuseBeforeBinding } from '../callerIdentity.js';
+import type { CallerIdentityBinding } from '../CallerIdentityBinding.js';
 import { readInitialSseSubscription } from './readInitialSseSubscription.js';
 import { initialSseOriginAllowed } from './initialSseOriginAllowed.js';
 import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { HubConnection } from './HubConnection.js';
+import { HubFrameType } from './HubFrameType.js';
 import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { parseHubRequest } from './parseHubRequest.js';
-import { resolveConnectionContext } from './resolveConnectionContext.js';
+import { authenticateConnection, resolveConnectionContext, resolveConnectionScope } from './resolveConnectionContext.js';
 import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import { RehearsalMismatch } from '../../rehearsals/RehearsalMismatch.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
@@ -251,24 +253,24 @@ export class ObservableQueryHub {
             if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BadRequest();
             const raw = payload as Record<string, unknown>;
             if (typeof raw.connectionId !== 'string' || typeof raw.queryId !== 'string') throw new BadRequest();
+            const guarded = path === subscribePath ? guardedHubOperation(this.server, raw.request) : undefined;
             // A query that reads the caller's identity validates its payload only for an identified caller.
-            if (path === subscribePath && !guardedHubOperation(this.server, raw.request)) parseHubRequest(raw.request);
-            const connection = this.#connections.get(raw.connectionId);
-            const identity = await resolveConnectionContext(this.server, request, native);
-            if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
-                !this.sameCaller(connection, identity.context))
-                return new Response(null, { status: 404 });
+            if (path === subscribePath && !guarded) parseHubRequest(raw.request);
+            const access = await this.admitControl(request, native, this.#connections.get(raw.connectionId), guarded?.callerIdentities);
+            if (!access || access.connection.closed) return new Response(null, { status: 404 });
+            const { connection, forbidden } = access;
             const revision = parseHubRevision(raw);
             const queryId = parseHubQueryId(raw.queryId);
+            if (forbidden) {
+                await connection.output.send({ type: HubFrameType.Unauthorized, queryId, ...(revision === undefined ? {} : { revision }) });
+                return new Response(null, { status: 403 });
+            }
             if (path === unsubscribePath) {
                 await connection.unsubscribe(queryId, revision);
                 return new Response(null, { status: 200 });
             }
-            const guarded = guardedHubOperation(this.server, raw.request);
-            const refused = guarded !== undefined && callerIdentityUnavailable(guarded.callerIdentities, connection.context);
             const outcome = await connection.subscribe(queryId, revision, raw.request);
-            // A caller-identity refusal is a 403, like the same refusal on every other HTTP path; ordinary ones stay 401.
-            return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? (refused ? 403 : 401)
+            return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? 401
                 : outcome === HubSubscriptionOutcome.Limited ? 503 : 200 });
         } catch (error) {
             if (error instanceof BadRequest) return new Response(null, { status: 400 });
@@ -278,9 +280,23 @@ export class ObservableQueryHub {
         }
     }
 
-    private sameCaller(connection: HubConnection, caller: ExecutionContext): boolean {
+    private async admitControl(request: Request, native: NativeRequestContext | undefined, connection: HubConnection | undefined,
+        bindings: readonly CallerIdentityBinding[] | undefined): Promise<{ connection: HubConnection; forbidden: boolean } | undefined> {
+        const identity = bindings ? await authenticateConnection(this.server, request, native)
+            : await resolveConnectionContext(this.server, request, native);
+        if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
+            !this.sameCaller(connection.context, identity.context)) return undefined;
         const owner = connection.context;
-        if (owner.tenantId !== caller.tenantId || owner.rehearsal?.rehearsal?.name !== caller.rehearsal?.rehearsal?.name) return false;
+        // Check both the POST caller and the identity captured by the stream before resolving this POST's scope.
+        if (refuseBeforeBinding(bindings, identity.context) || refuseBeforeBinding(bindings, owner))
+            return { connection, forbidden: true };
+        const scope = bindings ? await resolveConnectionScope(this.server, request, identity.context, native) : identity.context;
+        if (owner.tenantId !== scope.tenantId || owner.rehearsal?.rehearsal?.name !== scope.rehearsal?.rehearsal?.name)
+            return undefined;
+        return { connection, forbidden: false };
+    }
+
+    private sameCaller(owner: ExecutionContext, caller: ExecutionContext): boolean {
         const ownerAuthenticated = owner.principal?.isAuthenticated === true;
         if (ownerAuthenticated !== (caller.principal?.isAuthenticated === true)) return false;
         if (ownerAuthenticated) return !!caller.principal?.id && owner.principal?.id === caller.principal.id;
