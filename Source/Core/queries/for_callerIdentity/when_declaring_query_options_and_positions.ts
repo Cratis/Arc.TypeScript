@@ -89,7 +89,7 @@ describe('when a generated caller-identity declaration has an unverifiable signa
     class Generated {}
 
     it('should refuse registration instead of trusting the generated position', () => {
-        Object.defineProperty(Generated, 'example', Object.getOwnPropertyDescriptor(computed, 'example')!);
+        Object.defineProperty(Generated, 'example', { value: computed.example });
         const metadata = new Map([[Generated, { queryMethods: new Map([['example', {
             generated: true, observable: false, parameters: [callerIdentity('example', 'id')]
         }]]) }]]);

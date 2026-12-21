@@ -4,12 +4,12 @@
 const identifier = String.raw`[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*`;
 const list = String.raw`\( ?(${identifier}(?: , ${identifier})*(?: ,)?|) ?\)`;
 const functionHeader = new RegExp(`^(?:async )?function(?: ${identifier})? ${list} \\{$`, 'u');
-const methodHeader = new RegExp(`^(?:static )?(?:async )?${identifier} ${list} \\{$`, 'u');
+const methodHeader = new RegExp(`^(?:static )?(?:async )?#?${identifier} ${list} \\{$`, 'u');
 const arrowHeader = new RegExp(`^(?:async )?${list} =>$`, 'u');
-const bareArrowHeader = new RegExp(`^(${identifier}) =>$`, 'u');
+const bareArrowHeader = new RegExp(`^(?:async )?(${identifier}) =>$`, 'u');
 
 const trivia = /(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*[^]*?\*\/)*/y;
-const token = new RegExp(`${identifier}|[(),{]|=>`, 'uy');
+const token = new RegExp(`#?${identifier}|[(),{]|=>`, 'uy');
 const nativeBody = /^\s*\[\s*native\s+code\s*\]/u;
 
 /** Tokenize just the signature, keeping tokens separated across whitespace and comments. */
