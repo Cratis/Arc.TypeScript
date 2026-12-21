@@ -1,5 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { containsMarker } from '../callerIdentity.js';
 import type { WireType } from '../../reflection/WireType.js';
 import type { ParameterArgument } from './ParameterArgument.js';
 
@@ -17,5 +18,6 @@ export function argument<T extends WireType, Element extends WireType>(name: str
     };
 export function argument(name: string, type: WireType, options: { optional?: boolean; elementType?: WireType } = {}): ParameterArgument {
     if (!name.trim()) throw new Error('Query argument name is required');
+    if (containsMarker(options)) throw new Error(`A callerIdentity marker is only supported as a top-level @query parameter (argument ${name})`);
     return { kind: 'argument', name, type, optional: options.optional === true, element: options.elementType };
 }

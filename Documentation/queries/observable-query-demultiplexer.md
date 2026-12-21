@@ -33,6 +33,18 @@ The SSE hub uses `GET /.cratis/queries/sse` for its stream, plus `POST /.cratis/
 
 Browser `EventSource` sends same-origin cookies but cannot set an `Authorization` header. If your queries require sign-in, use your application's real session cookie on the stream and controls; the `.cratis-identity` display cookie is not a credential. SSE controls require `application/json` (optionally `charset=utf-8`) and reject an untrusted browser `Origin` with 403. Same-origin is allowed by default; configure `query.allowedOrigins` for trusted cross-origin frontends.
 
+### Subscribe when opening the stream
+
+Set `query: { singleRequestSubscribe: true }` (or `Cratis:Arc:Query:SingleRequestSubscribe`) to let the stream opening request start one subscription. This is off by default. A single request avoids the need to route a separate subscribe request to the replica that owns the stream. Later POST controls still need instance affinity.
+
+Send `GET /.cratis/queries/sse?subscribe=<base64url>` with the UTF-8 JSON object `{ "queryId": "tasks", "revision": 1, "request": { "queryName": "Tasks.Listing.TaskItem.observeAllTasks" } }` encoded as base64url. Omit padding or use standard `=` padding. The server assigns the connection ID and sends `Connected` with `supportsSingleRequestSubscribe: true` before any query result or `Unauthorized` frame. The initial subscription uses the stream caller and tenant, and ends when the stream closes. A disabled feature or malformed value returns 400; more than 4 KiB of encoded input returns 414.
+
+The GET accepts a same-origin `Origin` or one allowed by `query.allowedOrigins`; it rejects untrusted origins with 403. Without `Origin`, it rejects requests if any `Sec-Fetch-Site` value is `cross-site`. Same-site requests without `Origin` are allowed, as are requests without either header. Arc does not trust forwarded host or scheme headers for this check. If a reverse proxy changes the scheme or authority, add the public frontend origin to `query.allowedOrigins`. A custom origin predicate receives transport metadata rather than an authenticated principal.
+
+**Security:** Browsers don't preflight credentialed GETs, so Arc checks the origin before starting the subscription. Base64url is an encoding, not confidentiality: URLs may be logged by clients, proxies, and servers. Don't put secrets or sensitive query arguments in this URL; use the POST control instead.
+
+If `Connected` doesn't advertise support, use the POST subscribe control. If opening with `subscribe` fails before `Connected`, retry without the parameter and use POST.
+
 ### Response headers
 
 The hub stream, and a direct SSE stream for one query (`GET` on the query route with `Accept: text/event-stream`), answer 200 with these headers:
@@ -51,11 +63,11 @@ The hub stream, and a direct SSE stream for one query (`GET` on the query route 
 
 The connection ID is crypto-random. A control request must also come from the caller that opened the connection:
 
-- It must resolve to the same tenant and the same authentication state. Anonymous callers cannot control authenticated connections, and authenticated callers cannot control anonymous ones.
+- It must resolve to the same tenant, rehearsal and authentication state. Anonymous callers cannot control authenticated connections, and authenticated callers cannot control anonymous ones.
 - For an authenticated connection, it must carry the same principal ID.
 - For an anonymous connection, it must come from the same peer address as the stream. Arc for TypeScript adds this check; Arc on .NET does not have it. When neither request has a peer address, the check cannot tell anonymous callers in the same tenant apart, so anyone who learns the connection ID can control the connection.
 
-An unknown connection, or one the caller does not own, answers 404. A query the caller may not access answers 401 with an `Unauthorized` frame. The peer-address check is not authentication: behind a shared proxy, every client has the proxy's address.
+An unknown connection, or one the caller does not own, answers 404. For a POST subscribing to a query that declares caller identity, a tenant or rehearsal resolution failure also answers 404 without a frame. On an owned connection, a current subscribe POST that lacks the required caller identity answers 403 with an `Unauthorized` frame. Other query authorization refusals answer 401 with an `Unauthorized` frame. The peer-address check is not authentication: behind a shared proxy, every client has the proxy's address.
 
 ### Per-caller budgets
 

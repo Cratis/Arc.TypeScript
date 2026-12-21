@@ -26,6 +26,7 @@ import type { ArtifactMetadata } from './reflection/ArtifactMetadata.js';
 import type { ClassType } from './reflection/ClassType.js';
 import { encode } from './reflection/wireSchema.js';
 import type { NativeRequestContext } from './http/NativeRequestContext.js';
+import type { NativeRequestTransport } from './http/NativeRequestTransport.js';
 import type { ForwardedIdentityHop } from './authentication/forwardedIdentity/hop/ForwardedIdentityHop.js';
 import { validateOptions, validateRegistryOptions, validateTransportOptions } from './validateOptions.js';
 import { handleRequest } from './http/handleRequest.js';
@@ -292,9 +293,19 @@ export class ArcServer {
 
     /** Open one query pipeline and service scope until its subscription ends. Caller must close it. */
     openObservableQuery(name: string, input: unknown, context: ExecutionContext, options?: QueryOptions): Promise<ObservableQuerySession> {
+        return this.openObservableSubscription(name, input, context, options, false);
+    }
+
+    /** @internal Let the initial SSE stream handle startup failures without logging query arguments. */
+    openInitialSseQuery(name: string, input: unknown, context: ExecutionContext, options: QueryOptions): Promise<ObservableQuerySession> {
+        return this.openObservableSubscription(name, input, context, options, true);
+    }
+
+    private openObservableSubscription(name: string, input: unknown, context: ExecutionContext,
+        options: QueryOptions | undefined, throwOnOpeningFailure: boolean): Promise<ObservableQuerySession> {
         const needsLanguage = !hasLanguageContext(context) && (serverLocalization.has(this) || explicitUiLanguage() !== undefined);
         const sessionContext = needsLanguage ? this.directContext(context) : context;
-        return this.#sessions.openSession(name, input, sessionContext, options, 'subscription');
+        return this.#sessions.openSession(name, input, sessionContext, options, 'subscription', throwOnOpeningFailure);
     }
 
     /** @internal Admission check for hosting adapters. */
@@ -356,19 +367,21 @@ export class ArcServer {
         finally { await session.close(); }
     }
 
-    /** Dispatch a request through the shared HTTP pipeline. */
+    /** Dispatch a request through the shared HTTP pipeline. With a lazy native context, pass wire metadata
+     * separately so SSE GET subscriptions can check Origin before invoking the native principal provider. */
     async handle(request: Request,
-        native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>)): Promise<Response | null> {
+        native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>),
+        transport?: NativeRequestTransport): Promise<Response | null> {
         return handleRequest(this, {
             identitySchema: this.#identitySchema,
-            hubHttp: (incoming, context) => this.#hub.http(incoming, context),
+            hubHttp: (incoming, context, wire) => this.#hub.http(incoming, context, wire),
             runProvider: (context, callback) => runProvider(this.services, this.#generatedMetadata, context, callback),
             runScoped: (operation, input, context, options) => this.runScoped(operation, input, context, options),
             validateCommand: (operation, input, context) => this.runScoped(operation, input, context, undefined,
                 OperationMode.Validate) as Promise<CommandResult>,
             openSession: (name, input, context, options, admission) => this.#sessions.openSession(name, input, context, options, admission),
             reserveSession: (session, context) => this.#sessions.reserveSession(session, context)
-        }, request, native);
+        }, request, native, transport);
     }
     /** Render the OpenAPI document for registered commands and queries. */
     openApi(): Record<string, unknown> { return renderOpenApi(this.commands, this.queries, this.options); }

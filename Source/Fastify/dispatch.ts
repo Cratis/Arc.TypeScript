@@ -55,11 +55,13 @@ export function createDispatcher(server: ArcServer, prefix: string,
         try {
             const incoming = incomingRequest(request, path, expected, controller.signal);
             if (!incoming) return reply.code(400).send();
+            const transport = { rawHeaders: request.raw.rawHeaders,
+                secure: request.raw.socket instanceof TLSSocket && request.raw.socket.encrypted === true };
             const result = await server.handle(incoming, async () => {
                 const verified = await native?.(request);
                 return { ...nodeRequestTransport(request.raw), ...verified, remoteAddress: verified?.remoteAddress ?? request.raw.socket.remoteAddress,
-                    secure: verified?.secure ?? (request.raw.socket instanceof TLSSocket && request.raw.socket.encrypted === true) };
-            });
+                    secure: verified?.secure ?? transport.secure };
+            }, transport);
             if (!result) return reply.code(404).send();
             return await sendReply(result, reply, streams, controller, () => {
                 request.raw.off('aborted', abort);

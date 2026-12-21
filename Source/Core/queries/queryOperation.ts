@@ -26,6 +26,7 @@ import { QueryPagingRequired } from './QueryPagingRequired.js';
 import { validation } from '../validation/ValidationResult.js';
 import { runQueryFilters } from './runQueryFilters.js';
 import type { QueryContext } from './QueryContext.js';
+import { callerIdentityUnavailable, withoutCallerIdentity } from './callerIdentity.js';
 import { withOperationName } from '../execution/withOperationName.js';
 
 function querySchema(schema: z.ZodType): Record<string, unknown> {
@@ -68,9 +69,13 @@ export function queryOperation<S extends z.ZodType, T>(definition: QueryDefiniti
         ...definition, kind: ClientOperationKind.Query, route, fullyQualifiedName: operationName,
         dynamicAuthorization: typeof definition.authorize === 'function',
         inputSchema: definition.wireInputSchema ?? querySchema(definition.schema),
-        async run(input, context, options = {}): Promise<QueryResult> {
+        async run(rawInput, context, options = {}): Promise<QueryResult> {
             try {
                 throwIfCanceled(context, 'Query canceled');
+                // A caller-identity value never comes from the request: drop spoofed keys and refuse an unidentified caller
+                // before authorization, policies, filters or the handler see anything.
+                const input = withoutCallerIdentity(rawInput, definition.callerIdentities);
+                if (callerIdentityUnavailable(definition.callerIdentities, context)) return queryResult(context, { isAuthorized: false });
                 const allowed = await authorized(definition.authorization, context, serverOptions.authorizationPolicies ?? {}, definition, input);
                 throwIfCanceled(context, 'Query canceled');
                 if (!allowed) return queryResult(context, { isAuthorized: false });

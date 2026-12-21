@@ -9,6 +9,7 @@ import { correlation } from '../../execution/correlation.js';
 import { TenantRequestError } from '../../tenancy/TenantRequestError.js';
 import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import { RehearsalMismatch } from '../../rehearsals/RehearsalMismatch.js';
+import { callerIdentityNames, refuseBeforeBinding } from '../callerIdentity.js';
 import { isObservableOperation } from './ObservableOperation.js';
 import { originAllowed } from './originAllowed.js';
 import { resolveConnectionContext } from './resolveConnectionContext.js';
@@ -28,13 +29,20 @@ export async function prepareObservableUpgrade(server: ArcServer, request: Reque
     try {
         if (!await originAllowed(request.headers.get('origin'), request, native, server.options))
             return { status: 403 };
-        const resolved = await resolveConnectionContext(server, request, native, true);
+        // The shared hub has no query at upgrade time, so tenancy and rehearsal are connection-level gates here.
+        // Each Subscribe checks the marked query's caller identity before entering the query pipeline.
+        const marked = operation && isObservableOperation(operation) ? operation.callerIdentities : undefined;
+        const resolved = await resolveConnectionContext(server, request, native, true, marked);
         if (resolved.authenticationFailed) return { status: 401 };
+        // Refused before tenancy and rehearsal: an unidentified caller is 403, never the tenant's 400.
+        if (resolved.forbidden) return { status: 403 };
         if (path === '/.cratis/queries/ws' && !server.canAdmitObservableHubConnection(resolved.context))
             return { status: 503 };
         if (operation && isObservableOperation(operation)) {
+            // An unidentified caller is refused before the query string is parsed: 403, never a 400.
+            if (refuseBeforeBinding(operation.callerIdentities, resolved.context)) return { status: 403 };
             const localized = hasLocalization(resolved.context);
-            getQuery(new URL(request.url), operation.schema, true, localized, localized);
+            getQuery(new URL(request.url), operation.schema, true, localized, localized, callerIdentityNames(operation.callerIdentities));
         }
         // Shutdown may have started while origin, authentication or tenancy were awaited.
         if (server.coordinatedShutdownStarted) return { status: 503 };

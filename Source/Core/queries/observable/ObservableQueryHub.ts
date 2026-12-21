@@ -12,10 +12,18 @@ import { originAllowed } from './originAllowed.js';
 import { BadRequest } from '../../http/BadRequest.js';
 import { body } from '../../http/body.js';
 import type { NativeRequestContext } from '../../http/NativeRequestContext.js';
+import type { NativeRequestTransport } from '../../http/NativeRequestTransport.js';
+import type { InitialSseSubscription } from './InitialSseSubscription.js';
+import { guardedHubOperation } from './guardedHubOperation.js';
+import { callerIdentityNames, refuseBeforeBinding } from '../callerIdentity.js';
+import type { CallerIdentityBinding } from '../CallerIdentityBinding.js';
+import { readInitialSseSubscription } from './readInitialSseSubscription.js';
+import { initialSseOriginAllowed } from './initialSseOriginAllowed.js';
+import { parseHubQueryId, parseHubRevision } from './parseHubControl.js';
 import { HubConnection } from './HubConnection.js';
 import { HubSubscriptionOutcome } from './HubSubscriptionOutcome.js';
 import { parseHubRequest } from './parseHubRequest.js';
-import { resolveConnectionContext } from './resolveConnectionContext.js';
+import { authenticateConnection, resolveConnectionContext, resolveConnectionScope } from './resolveConnectionContext.js';
 import { RehearsalNotAllowed } from '../../rehearsals/RehearsalNotAllowed.js';
 import { RehearsalMismatch } from '../../rehearsals/RehearsalMismatch.js';
 import type { ResolvedConnectionContext } from './ResolvedConnectionContext.js';
@@ -27,6 +35,7 @@ import type { ShutdownTransaction } from '../../dependencyInjection/ShutdownTran
 const ssePath = '/.cratis/queries/sse';
 const subscribePath = `${ssePath}/subscribe`;
 const unsubscribePath = `${ssePath}/unsubscribe`;
+const sseContentType = 'text/event-stream; charset=utf-8';
 
 /** Owns connection IDs and caller-bound control; query execution stays in per-subscription sessions. */
 export class ObservableQueryHub {
@@ -91,14 +100,18 @@ export class ObservableQueryHub {
     }
 
     /** SSE connections capture their caller so later control requests cannot cross identity boundaries. */
-    async http(request: Request, native?: NativeRequestContext): Promise<Response> {
-        const path = new URL(request.url).pathname;
-        if (path === ssePath) {
+    async http(request: Request, native?: NativeRequestContext | (() => NativeRequestContext | Promise<NativeRequestContext>),
+        transport?: NativeRequestTransport): Promise<Response> {
+        const { pathname, searchParams } = new URL(request.url);
+        const resolveNative = async () => typeof native === 'function' ? native() : native;
+        if (pathname === ssePath) {
             if (request.method !== 'GET') return this.methodNotAllowed('GET');
-            return this.openSse(request, native);
+            if (!searchParams.has('subscribe')) return this.openSse(request, await resolveNative());
+            return this.openSseWithSubscription(request, searchParams, resolveNative,
+                transport ?? (typeof native === 'function' ? undefined : native));
         }
         if (request.method !== 'POST') return this.methodNotAllowed('POST');
-        if (path === subscribePath || path === unsubscribePath) return this.control(request, path, native);
+        if (pathname === subscribePath || pathname === unsubscribePath) return this.control(request, pathname, await resolveNative());
         return new Response(null, { status: 404 });
     }
 
@@ -125,13 +138,44 @@ export class ObservableQueryHub {
         if (failures.length) throw new AggregateError(failures, 'Observable hub shutdown failed');
     }
 
-    private async openSse(request: Request, native?: NativeRequestContext): Promise<Response> {
+    private async openSseWithSubscription(request: Request, searchParams: URLSearchParams,
+        resolveNative: () => Promise<NativeRequestContext | undefined>, transport?: NativeRequestTransport): Promise<Response> {
+        const options = this.server.options.query;
+        if (options?.singleRequestSubscribe !== true) return new Response(null, { status: 400 });
+        try {
+            if (!await initialSseOriginAllowed(request, transport, options.allowedOrigins))
+                return new Response(null, { status: 403 });
+            const initial = readInitialSseSubscription(searchParams.getAll('subscribe'),
+                payload => {
+                    const guarded = guardedHubOperation(this.server, payload);
+                    return guarded ? callerIdentityNames(guarded.callerIdentities) : undefined;
+                });
+            if (typeof initial === 'number') return new Response(null, { status: initial });
+            if (this.stopping) return this.closedSse();
+            return this.openSse(request, await resolveNative(), initial);
+        } catch (error) {
+            if (this.stopping) return this.closedSse();
+            await this.logInitialFailure(error, correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID')));
+            return new Response(null, { status: 500 });
+        }
+    }
+
+    private async openSse(request: Request, native?: NativeRequestContext, initial?: InitialSseSubscription): Promise<Response> {
         const correlationId = correlation(request.headers.get(this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID'));
         try {
-            if (!await originAllowed(request.headers.get('origin'), request, native, this.server.options))
+            if (!initial && !await originAllowed(request.headers.get('origin'), request, native, this.server.options))
                 return new Response(null, { status: 403 });
-            const identity = await resolveConnectionContext(this.server, request, native);
+            if (initial && this.stopping) return this.closedSse();
+            const guarded = initial ? guardedHubOperation(this.server, initial.request) : undefined;
+            const identity = await resolveConnectionContext(this.server, request, native, false, guarded?.callerIdentities);
+            if (initial && this.stopping) return this.closedSse();
             if (identity.authenticationFailed) return new Response(null, { status: 401 });
+            if (initial) {
+                // An unidentified caller is refused with 403 before the stream opens, whatever the payload (and before the tenant is
+                // resolved); a malformed payload from an identified caller (or for another query) is still a 400.
+                if (identity.forbidden) return new Response(null, { status: 403 });
+                if (initial.unvalidated) return new Response(null, { status: 400 });
+            }
             if (!this.canAdmit(identity.context))
                 return new Response(null, { status: 503, headers: { 'retry-after': '1' } });
             const output = new SseHubTransport(this.server.observableLimits);
@@ -141,20 +185,57 @@ export class ObservableQueryHub {
             this.#connections.set(connection.id, connection);
             this.changed();
             const headers = new Headers({
-                'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache',
+                'content-type': sseContentType, 'cache-control': 'no-cache',
                 connection: 'keep-alive', 'x-accel-buffering': 'no',
                 [this.server.options.correlationId?.httpHeader ?? 'X-Correlation-ID']: identity.context.correlationId
             });
-            void connection.connect().catch(async error => {
-                try { await this.server.options.logger?.(error, identity.context.correlationId); }
-                finally { await connection.close(); }
-            }).catch(() => output.close());
+            void this.startSse(connection, initial).catch(() => output.close());
             return new Response(output.body, { status: 200, headers });
         } catch (error) {
+            if (initial && this.stopping) return this.closedSse();
             if (error instanceof RehearsalNotAllowed || error instanceof RehearsalMismatch) return error.toResponse();
-            await this.server.options.logger?.(error, correlationId);
+            if (initial) await this.logInitialFailure(error, correlationId);
+            else await this.server.options.logger?.(error, correlationId);
             return new Response(null, { status: 500 });
         }
+    }
+
+    private get stopping(): boolean { return this.#stopping || this.#disposed; }
+
+    private closedSse(): Response {
+        return new Response(null, { headers: { 'content-type': sseContentType } });
+    }
+
+    private async startSse(connection: HubConnection, initial?: InitialSseSubscription): Promise<void> {
+        try {
+            await connection.connect();
+            if (!initial) return;
+            if (this.stopping) { await connection.close(); return; }
+            await connection.subscribe(initial.queryId, initial.revision, initial.request, error => {
+                // Closing joins this runner, so do not await it from the startup failure callback.
+                void this.failInitialSse(connection, error).catch(() => {});
+            });
+        } catch (error) {
+            if (initial) await this.failInitialSse(connection, error);
+            else {
+                try { await this.server.options.logger?.(error, connection.context.correlationId); }
+                finally { await connection.close(); }
+            }
+        }
+    }
+
+    private async failInitialSse(connection: HubConnection, error: unknown): Promise<void> {
+        const shouldLog = !this.stopping && !connection.closed && !connection.context.signal.aborted;
+        const closing = connection.close();
+        try { if (shouldLog) await this.logInitialFailure(error, connection.context.correlationId); }
+        finally { await closing; }
+    }
+
+    private async logInitialFailure(error: unknown, correlationId: string): Promise<void> {
+        // Do not forward the original message, cause, stack or query arguments to the host logger.
+        const failure = new Error('Initial SSE subscription failed');
+        failure.name = error instanceof Error ? error.constructor.name : typeof error;
+        await this.server.options.logger?.(failure, correlationId);
     }
 
     private async control(request: Request, path: string, native?: NativeRequestContext): Promise<Response> {
@@ -171,14 +252,18 @@ export class ObservableQueryHub {
             if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BadRequest();
             const raw = payload as Record<string, unknown>;
             if (typeof raw.connectionId !== 'string' || typeof raw.queryId !== 'string') throw new BadRequest();
-            if (path === subscribePath) parseHubRequest(raw.request);
-            const connection = this.#connections.get(raw.connectionId);
-            const identity = await resolveConnectionContext(this.server, request, native);
-            if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
-                !this.sameCaller(connection, identity.context))
-                return new Response(null, { status: 404 });
-            const revision = connection.revision(raw);
-            const queryId = connection.queryId(raw.queryId);
+            const guarded = path === subscribePath ? guardedHubOperation(this.server, raw.request) : undefined;
+            // A query that reads the caller's identity validates its payload only for an identified caller.
+            if (path === subscribePath && !guarded) parseHubRequest(raw.request);
+            const access = await this.admitControl(request, native, this.#connections.get(raw.connectionId), guarded?.callerIdentities);
+            if (!access || access.connection.closed) return new Response(null, { status: 404 });
+            const { connection, forbidden } = access;
+            const revision = parseHubRevision(raw);
+            const queryId = parseHubQueryId(raw.queryId);
+            if (forbidden) {
+                const outcome = await connection.refuse(queryId, revision, raw.request);
+                return new Response(null, { status: outcome === HubSubscriptionOutcome.Unauthorized ? 403 : 200 });
+            }
             if (path === unsubscribePath) {
                 await connection.unsubscribe(queryId, revision);
                 return new Response(null, { status: 200 });
@@ -194,9 +279,22 @@ export class ObservableQueryHub {
         }
     }
 
-    private sameCaller(connection: HubConnection, caller: ExecutionContext): boolean {
+    private async admitControl(request: Request, native: NativeRequestContext | undefined, connection: HubConnection | undefined,
+        bindings: readonly CallerIdentityBinding[] | undefined): Promise<{ connection: HubConnection; forbidden: boolean } | undefined> {
+        const identity = bindings ? await authenticateConnection(this.server, request, native)
+            : await resolveConnectionContext(this.server, request, native);
+        if (!connection || connection.protocol !== 'SSE' || connection.closed || identity.authenticationFailed ||
+            !this.sameCaller(connection.context, identity.context)) return undefined;
         const owner = connection.context;
-        if (owner.tenantId !== caller.tenantId || owner.rehearsal?.rehearsal?.name !== caller.rehearsal?.rehearsal?.name) return false;
+        // For marked subscriptions, a scope resolution failure is an ownership failure, not a query error.
+        const scope = bindings ? await resolveConnectionScope(this.server, request, identity.context, native).catch(() => undefined)
+            : identity.context;
+        if (!scope || owner.tenantId !== scope.tenantId || owner.rehearsal?.rehearsal?.name !== scope.rehearsal?.rehearsal?.name)
+            return undefined;
+        return { connection, forbidden: refuseBeforeBinding(bindings, scope) || refuseBeforeBinding(bindings, owner) };
+    }
+
+    private sameCaller(owner: ExecutionContext, caller: ExecutionContext): boolean {
         const ownerAuthenticated = owner.principal?.isAuthenticated === true;
         if (ownerAuthenticated !== (caller.principal?.isAuthenticated === true)) return false;
         if (ownerAuthenticated) return !!caller.principal?.id && owner.principal?.id === caller.principal.id;

@@ -99,6 +99,8 @@ export function validateTransportOptions(options: ArcOptions): void {
     if (options.query?.keepAliveIntervalMs !== undefined &&
         (!Number.isSafeInteger(options.query.keepAliveIntervalMs) || options.query.keepAliveIntervalMs < 0 ||
             options.query.keepAliveIntervalMs > 120_000)) throw new Error('Invalid observable keep-alive interval');
+    if (options.query?.singleRequestSubscribe !== undefined && typeof options.query.singleRequestSubscribe !== 'boolean')
+        throw new Error('Invalid single-request subscribe option');
     if (options.query?.enableObservableHealth !== undefined && typeof options.query.enableObservableHealth !== 'boolean')
         throw new Error('Invalid observable health option');
 }

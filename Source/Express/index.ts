@@ -34,11 +34,13 @@ export function cratisArc(application: ArcServer | ArcApplication,
             const body = request.method === 'POST' || request.method === 'QUERY' ? Readable.toWeb(request) as ReadableStream<Uint8Array> : undefined;
             const init: RequestInit & { duplex?: 'half' } = { method: request.method, headers: new Headers(request.headers as Record<string, string>), body, signal: controller.signal };
             if (body) init.duplex = 'half';
+            const transport = { rawHeaders: request.rawHeaders,
+                secure: request.socket instanceof TLSSocket && request.socket.encrypted === true };
             const result = await server.handle(new Request(url, init), async () => {
                 const verified = await native?.(request);
                 return { ...nodeRequestTransport(request, request.originalUrl), ...verified, remoteAddress: verified?.remoteAddress ?? request.socket.remoteAddress,
-                    secure: verified?.secure ?? (request.socket instanceof TLSSocket && request.socket.encrypted === true) };
-            });
+                    secure: verified?.secure ?? transport.secure };
+            }, transport);
             if (!result) return next();
             const localization = server.options.localization;
             response.status(result.status);

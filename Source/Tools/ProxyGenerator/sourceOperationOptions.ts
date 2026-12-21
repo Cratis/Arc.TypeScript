@@ -8,7 +8,7 @@ function value(expression: ts.Expression | undefined, name: string, checker?: ts
     if (!expression || !ts.isCallExpression(expression) || !expression.arguments[0]) return undefined;
     const options = expression.arguments[0];
     // A query may start with a known parameter-binding call rather than an options object.
-    if (ts.isCallExpression(options) && checker && ['argument', 'service', 'queryOptions'].some(binding =>
+    if (ts.isCallExpression(options) && checker && ['argument', 'service', 'queryOptions', 'callerIdentity'].some(binding =>
         isPackageSymbol(checker, options.expression, binding, '@cratis/arc.core'))) return undefined;
     if (!ts.isObjectLiteralExpression(options) || options.properties.some(item => !ts.isPropertyAssignment(item)))
         throw new Error(`${options.getSourceFile().fileName}: decorator options must be a static object with property assignments`);

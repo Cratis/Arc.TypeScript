@@ -1,0 +1,36 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+import { resolve } from 'node:path';
+import { analyzeSource } from '../analyzeSource.js';
+import { renderSource } from '../renderSource.js';
+
+const root = resolve(import.meta.dirname, 'given/identity_project');
+
+describe('when analyzing a query with a caller identity parameter', () => {
+    let files: ReturnType<typeof renderSource>;
+    beforeEach(() => { files = renderSource(analyzeSource(resolve(root, 'tsconfig.json'), resolve(root, 'artifacts'), '', true)); });
+    it('should generate the proxy for the ordinary argument', () => {
+        files.get('Orders/Current.ts')!.should.include('filter');
+    });
+    it('should not put the caller identity on the proxy or its metadata', () => {
+        [...files.values()].join('\n').should.not.include('userId');
+    });
+});
+
+describe('when analyzing a caller identity parameter that is not a string', () => {
+    const number = resolve(import.meta.dirname, 'given/identity_number_project');
+    let failure: Error | undefined;
+    beforeEach(() => {
+        try { analyzeSource(resolve(number, 'tsconfig.json'), resolve(number, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
+    });
+    it('should fail generation, naming the parameter', () => { (failure?.message ?? '').should.contain('userId').and.contain('string'); });
+});
+
+describe('when analyzing a caller identity declared in another position than its parameter', () => {
+    const reversed = resolve(import.meta.dirname, 'given/identity_reversed_project');
+    let failure: Error | undefined;
+    beforeEach(() => {
+        try { analyzeSource(resolve(reversed, 'tsconfig.json'), resolve(reversed, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
+    });
+    it('should fail generation, naming the identity and its position', () => { (failure?.message ?? '').should.contain('owner').and.contain('position 2'); });
+});

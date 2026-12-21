@@ -6,4 +6,6 @@ import type { ExecutionContext } from '../../execution/ExecutionContext.js';
 export interface ResolvedConnectionContext {
     readonly context: ExecutionContext;
     readonly authenticationFailed: boolean;
+    /** Set when a query that reads the caller's identity found no usable identity; the context is not tenant-resolved. */
+    readonly forbidden?: boolean;
 }

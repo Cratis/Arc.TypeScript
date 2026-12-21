@@ -40,7 +40,8 @@ export class ObservableQuerySession {
     #producerClosing: Promise<void> | undefined;
     readonly #transports: { release: () => Promise<void>; join: () => Promise<void> }[] = [];
 
-    private constructor(private readonly config: ObservableSessionConfig) {
+    private constructor(private readonly config: ObservableSessionConfig,
+        private readonly throwOnOpeningFailure: boolean) {
         this.#context = Object.freeze({ ...config.context, principal: clonePrincipal(config.context.principal),
             signal: AbortSignal.any([config.context.signal, this.#controller.signal]) });
         this.#scope = createOwnedServiceScope(config.services, this.#context);
@@ -49,8 +50,8 @@ export class ObservableQuerySession {
     }
 
     /** Open the producer only after the actual query pipeline authorizes and validates the caller. */
-    static async open(config: ObservableSessionConfig): Promise<ObservableQuerySession> {
-        const session = new ObservableQuerySession(config);
+    static async open(config: ObservableSessionConfig, throwOnOpeningFailure = false): Promise<ObservableQuerySession> {
+        const session = new ObservableQuerySession(config, throwOnOpeningFailure);
         config.onCreate(session);
         try {
             const start = (): Promise<QueryResult<ObservableSource<unknown>>> =>
@@ -58,7 +59,7 @@ export class ObservableQuerySession {
             const result = await session.run(() => observeOperation(WellKnownTelemetryNames.queryPerformSpan, session.#context,
                 config.operation.fullyQualifiedName, start, true));
             session.#result = result;
-            await session.reportResult(result);
+            await session.reportResult(result, throwOnOpeningFailure);
             if (result.isSuccess && !(session.#transaction && session.#context.signal.aborted)) session.#source = result.data;
             else await session.close();
             return session;
@@ -211,7 +212,7 @@ export class ObservableQuerySession {
                 }, callback => this.runSource(callback))) {
                 if (this.#transaction && this.#context.signal.aborted) return;
                 const result = await this.render(value);
-                await this.reportResult(result);
+                await this.reportResult(result, this.throwOnOpeningFailure && !this.#firstEmissionDelivered);
                 const guarded = await this.guarded(result);
                 if (this.#transaction && this.#context.signal.aborted) return;
                 if (!guarded) continue;
@@ -226,6 +227,7 @@ export class ObservableQuerySession {
                 this.#terminalFailure = error;
                 throw error;
             }
+            if (this.throwOnOpeningFailure && !this.#firstEmissionDelivered) throw error;
             await this.config.reportFailure(error);
             yield queryResult(this.#context, { exceptionMessages: [this.config.exposeExceptionDetails
                 ? String(error) : 'An unexpected error occurred'] });
@@ -271,8 +273,11 @@ export class ObservableQuerySession {
         this.#subscription.end();
     }
 
-    private async reportResult(result: QueryResult): Promise<void> {
-        if (hasFailure(result)) await this.config.reportFailure(originalFailure(result));
+    private async reportResult(result: QueryResult, throwOnFailure = false): Promise<void> {
+        if (!hasFailure(result)) return;
+        const error = originalFailure(result);
+        if (throwOnFailure) throw error;
+        await this.config.reportFailure(error);
     }
 
     private redact(result: QueryResult): QueryResult {

@@ -27,7 +27,8 @@ const query = z.object({ keepAliveIntervalMs: interval.optional(),
     maxObservableOutboundFrames: integer(1).optional(), maxObservablePendingEmissions: integer(1).optional(),
     maxObservableInboundFrameBytes: integer(1).optional(), maxObservableOutboundFrameBytes: integer(1).optional(),
     maxObservableTombstones: integer(1).optional(), observableHandshakeTimeoutMs: integer(1).optional(),
-    observableShutdownTimeoutMs: integer(1).optional(), enableObservableHealth: boolean.optional() });
+    observableShutdownTimeoutMs: integer(1).optional(), enableObservableHealth: boolean.optional(),
+    singleRequestSubscribe: boolean.optional() });
 const hosting = z.object({ applicationUrl: z.string().min(1).optional(), maxBodyBytes: integer(1).optional() });
 const introspection = z.object({ enabled: boolean.optional(), requireAuthentication: boolean.optional(), roles: z.string().optional() });
 // Environment variables bind an array as a section keyed by index (`Keys__0__KeyId`).
@@ -95,7 +96,8 @@ const names: Record<string, string> = {
     includecommandnameinroute: 'includeCommandNameInRoute', includequerynameinroute: 'includeQueryNameInRoute',
     enablequeryhttpmethod: 'enableQueryHttpMethod', openapiversion: 'openApiVersion',
     applicationurl: 'applicationUrl', maxbodybytes: 'maxBodyBytes', keepaliveinterval: 'keepAliveIntervalMs',
-    enableobservablehealth: 'enableObservableHealth', maxobservablesubscriptions: 'maxObservableSubscriptions',
+    enableobservablehealth: 'enableObservableHealth', singlerequestsubscribe: 'singleRequestSubscribe',
+    maxobservablesubscriptions: 'maxObservableSubscriptions',
     maxobservablesubscriptionspercaller: 'maxObservableSubscriptionsPerCaller',
     maxobservablehubconnections: 'maxObservableHubConnections',
     maxobservablehubconnectionspercaller: 'maxObservableHubConnectionsPerCaller',

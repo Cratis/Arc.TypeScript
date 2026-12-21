@@ -18,7 +18,8 @@ import { authorizationRequirements, validateAuthorization } from '../authorizati
 import { InvalidAuthorizationConfiguration } from '../authorization/InvalidAuthorizationConfiguration.js';
 import type { AvailabilityService } from '../availability/AvailabilityService.js';
 import type { AvailableParts } from '../availability/AvailabilitySource.js';
-import { AvailabilityFailure } from '../availability/engine.js';
+import { withoutCallerIdentity, assertCallerIdentity, callerIdentityUnavailable } from '../queries/callerIdentity.js';
+import { AvailabilityFailure, type Part } from '../availability/engine.js';
 import { commandResult } from '../commands/createCommandResult.js';
 import { queryResult } from '../queries/createQueryResult.js';
 import { RehearsalRoutes } from '../rehearsals/RehearsalRoutes.js';
@@ -59,20 +60,28 @@ function refused(operation: Operation, context: ExecutionContext, values: Parame
     return operation.kind === 'command' ? commandResult(context, values) : queryResult(context, values);
 }
 
+async function availabilityRefusal(operation: Operation, { availability, part }: { availability: AvailabilityService; part: Part },
+    input: unknown, context: ExecutionContext): Promise<CommandResult | QueryResult | undefined> {
+    try {
+        const decision = await availability.decide(context, part, withoutCallerIdentity(input, operation.callerIdentities));
+        if (decision.isAvailable) return undefined;
+        return refused(operation, context, { isAuthorized: false, authorizationFailureReason: decision.reason });
+    } catch (error) {
+        if (!(error instanceof AvailabilityFailure)) throw error;
+        const values = { exceptionMessages: ['The availability could not be decided. Try again.'], isRetryable: true };
+        return refused(operation, context, values);
+    }
+}
+
 function refusalFor(operation: Operation, service: () => AvailabilityService | undefined) {
     return async (input: unknown, context: ExecutionContext): Promise<CommandResult | QueryResult | undefined> => {
         const availability = service();
         const part = availability?.partOf(operation);
         if (!availability || !part) return undefined;
-        try {
-            const decision = await availability.decide(context, part, input);
-            if (decision.isAvailable) return undefined;
-            return refused(operation, context, { isAuthorized: false, authorizationFailureReason: decision.reason });
-        } catch (error) {
-            if (!(error instanceof AvailabilityFailure)) throw error;
-            const values = { exceptionMessages: ['The availability could not be decided. Try again.'], isRetryable: true };
-            return refused(operation, context, values);
-        }
+        // A query that reads the caller's identity refuses an unidentified caller before the availability gate answers.
+        if (operation.kind !== 'command' && callerIdentityUnavailable(operation.callerIdentities, context))
+            return queryResult(context, { isAuthorized: false });
+        return availabilityRefusal(operation, { availability, part }, input, context);
     };
 }
 
@@ -125,6 +134,8 @@ function validateDefinitions(options: ArcOptions): void {
         inspectClientOutput(item, options);
         validateAuthorization(item.authorization, item.name, options.authorizationPolicies ?? {}, options.authenticationSchemes ?? {});
         assertObservableSchemesSupported(item, options);
+        assertCallerIdentity(item.name, item.callerIdentities,
+            item.schema instanceof z.ZodObject ? Object.keys(item.schema.shape) : [], options.tenancy?.queryParameter ?? 'tenantId');
         assertUnambiguousArguments(item);
     }
 }

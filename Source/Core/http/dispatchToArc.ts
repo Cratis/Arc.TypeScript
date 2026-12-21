@@ -26,11 +26,12 @@ export async function dispatchToArc(
         method: request.method, headers: new Headers(request.headers as Record<string, string>), body, signal
     };
     if (body) init.duplex = 'half';
+    const transport = { rawHeaders: request.rawHeaders, secure: request.socket instanceof TLSSocket && request.socket.encrypted === true };
     const result = await server.handle(new Request(new URL(path + search, 'http://arc.invalid'), init), () => {
         const native = options.native?.(request);
         return { ...nodeRequestTransport(request), ...native, remoteAddress: native?.remoteAddress ?? request.socket.remoteAddress,
-            secure: request.socket instanceof TLSSocket && request.socket.encrypted === true };
-    });
+            secure: transport.secure };
+    }, transport);
     if (!result) {
         response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff' });
         response.end('Not Found');

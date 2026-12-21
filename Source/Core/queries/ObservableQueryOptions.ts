@@ -34,7 +34,9 @@ export interface ObservableQueryOptions {
     observableShutdownTimeoutMs?: number;
     /** Idle keep-alive cadence; zero disables it, default 30 seconds. */
     keepAliveIntervalMs?: number;
-    /** Trusted HTTP or HTTPS Origins for WebSocket and SSE control requests. */
+    /** Allow a trusted SSE hub GET to carry its first subscription. Off by default. */
+    singleRequestSubscribe?: boolean;
+    /** Trusted HTTP or HTTPS Origins for WebSocket and SSE requests. */
     allowedOrigins?: readonly string[] | ((origin: string, request: Request, native?: NativeRequestContext) => boolean | Promise<boolean>);
     /** Expose caller-scoped observable query health; disabled by default. */
     enableObservableHealth?: boolean;
