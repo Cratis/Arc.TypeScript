@@ -4,6 +4,6 @@ import { argument, callerIdentity, readModel, query } from '@cratis/arc.core';
 
 @readModel()
 export class Mine {
-    @query(argument('filter', String), callerIdentity('userId', 'id'))
-    static current(filter: string, userId: string): string[] { return [filter, userId]; }
+    @query(argument('filter', String), callerIdentity('caller_id', 'id'), callerIdentity('CALLER_NAME', 'userName'))
+    static current(filter: string, callerId: string, callerName: string): string[] { return [filter, callerId, callerName]; }
 }

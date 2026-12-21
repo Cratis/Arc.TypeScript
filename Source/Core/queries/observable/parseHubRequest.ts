@@ -33,7 +33,9 @@ export function parseHubRequest(value: unknown, ignored: readonly string[] = [])
         const argument = raw[key];
         if (argument !== undefined && (typeof argument !== 'string' || argument.length > 256)) throw new BadRequest();
     }
-    return raw as unknown as HubRequest;
+    if (!ignored.length) return raw as unknown as HubRequest;
+    // The hub also uses the parsed request as its legacy subscription key. Omit identity-only arguments entirely.
+    return { ...raw, arguments: supplied.length ? Object.fromEntries(supplied) : undefined } as unknown as HubRequest;
 }
 
 /** Resolve request arguments and paging for one registered query, without a separate binder. */

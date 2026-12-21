@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import ts from 'typescript';
-import { ClientOperationKind } from '@cratis/arc.core';
+import { canonicalCallerIdentityKey, ClientOperationKind } from '@cratis/arc.core';
 import { annotation, roles, stringArgument } from './sourceAnnotations.js';
 import { identifier, isPackageSymbol, isTypeFrom, originalSymbol } from './sourceSymbols.js';
 import { queryResult } from './queryResult.js';
@@ -28,10 +28,13 @@ function callerIdentityPositions(member: ts.MethodDeclaration, explicit: readonl
         if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'callerIdentity', '@cratis/arc.core')) return false;
         const named = item.arguments[0];
         if (!named || !ts.isStringLiteral(named)) return false;
+        const line = () => member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
+        // Registration refuses a name that is not a plain identifier, so generation must not emit a proxy for it.
+        if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(named.text))
+            throw new Error(`${path}:${line()}: caller identity ${named.text} is not a valid parameter name`);
         const actual = member.parameters[index]?.name.getText();
-        if (actual !== named.text) {
-            const line = member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
-            throw new Error(`${path}:${line}: caller identity ${named.text} is declared at position ${index + 1}, ` +
+        if (actual === undefined || canonicalCallerIdentityKey(actual) !== canonicalCallerIdentityKey(named.text)) {
+            throw new Error(`${path}:${line()}: caller identity ${named.text} is declared at position ${index + 1}, ` +
                 `where the method has ${actual === undefined ? 'no parameter' : `parameter ${actual}`}; declarations are positional`);
         }
         return true;

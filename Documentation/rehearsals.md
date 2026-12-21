@@ -114,8 +114,10 @@ Everything is off by default. Bind the settings from `Cratis:Arc:Switching`, or 
 | --- | --- | --- |
 | `AllowRehearsalSwitching` / `allowRehearsalSwitching` | `false` | The application lock: without it, no request runs in a rehearsal outside Development |
 | `AllowTenantSwitching` / `allowTenantSwitching` | `false` | Reports tenant selection as `selectable` in `/.cratis/me`; the tenant itself still follows the [tenancy options](tenancy/index.md) |
+| `RehearsalRoles` / `rehearsalRoles` (deprecated) | not set | Outside Development, a caller that passes the lock and the rehearsal's gates must also hold one of these roles. A comma-separated string or a list; blank entries are dropped |
+| `OverridePermission` / `overridePermission`, `OverrideRoles` / `overrideRoles` (deprecated) | not set | Ignored. Anything but `none`, or a role, logs one warning at startup |
 
-The role settings `RehearsalRoles`, `OverrideRoles` and `OverridePermission` are removed: the gates on each rehearsal replace them. A configuration that still sets them reports each as an unknown key to the server's `logger`.
+The three role settings are deprecated: declare who may select a rehearsal on the rehearsal (`availableFor`/`authorize`), and its overrides with `overrides`. `RehearsalRoles` only narrows. It never opens a rehearsal its gates refuse, so `not-available` stays `not-available`. A caller that passes the gates without one of the roles is refused as `forbidden`, audited like any other refusal and left out of `GET /.cratis/rehearsals/selectable` and `/.cratis/me`. A Development host does not check it, and under a forwarded identity proof AuthProxy applies it when it confirms the selection. A value that is neither a string nor a list of strings stops the server from starting. `OverridePermission` and `OverrideRoles` grant nothing: overrides come only from the rehearsal.
 
 To decide in code instead, give `switching.policy` a `SwitchingPolicy` with `accessTo(caller, rehearsal)`, answering a `RehearsalAccess`, and `overridePermissionFor(caller, rehearsal)`. The application lock is still checked first.
 

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ArcServer } from '../../ArcServer.js';
 import { defineCommand } from '../../commands/defineCommand.js';
 import { CommandOperation } from '../../commands/CommandOperation.js';
+import { operations } from '../../commands/CommandOperations.js';
 import { CommandOperationFailureSource } from '../../commands/CommandOperationFailureSource.js';
 import type { CommandOperationFailure } from '../../commands/CommandOperationFailure.js';
 import type { CommandResult } from '../../commands/CommandResult.js';
@@ -29,7 +30,12 @@ describe('when an operation triggers request cancellation', () => {
 });
 describe('when a compensator finishes after the shared budget expires', () => {
     let result: CommandResult;
+    let firstEntered = false;
     beforeEach(async () => {
+        class First extends CommandOperation {
+            execute(signal: AbortSignal): void { void signal; }
+            compensate(failure: CommandOperationFailure, signal: AbortSignal): void { void failure; void signal; firstEntered = true; }
+        }
         class Slow extends CommandOperation {
             execute(signal: AbortSignal): void { void signal; throw new Error('execute failed'); }
             async compensate(failure: CommandOperationFailure, signal: AbortSignal): Promise<void> {
@@ -38,12 +44,15 @@ describe('when a compensator finishes after the shared budget expires', () => {
             }
         }
         const server = new ArcServer({ commandCompensationTimeoutMs: 1,
-            commands: [defineCommand({ name: 'Run', schema: z.object({}), handle: () => new Slow() })] });
+            commands: [defineCommand({ name: 'Run', schema: z.object({}), handle: () => operations(new First(), new Slow()) })] });
         result = await server.executeCommand('Run', {}, { correlationId: 'budget', allowedSeverity: 2,
             principal: undefined, tenantId: undefined, signal: new AbortController().signal });
     });
-    it('should report the finished callback as budget expired', () => {
+    it('should report the callback that returned as completed', () => result.operationOutcomes![1]!.compensation.should.equal('Completed'));
+    it('should not enter the callback after the budget expired', () => firstEntered.should.equal(false));
+    it('should report the callback that was not entered as budget expired', () => result.operationOutcomes![0]!.compensation.should.equal('BudgetExpired'));
+    it('should report recovery as incomplete', () => {
         result.recovery!.status.should.equal('Incomplete');
-        result.operationOutcomes![0]!.compensation.should.equal('BudgetExpired');
+        result.recovery!.compensatedCount.should.equal(1);
     });
 });
