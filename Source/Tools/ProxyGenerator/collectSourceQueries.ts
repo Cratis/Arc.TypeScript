@@ -1,7 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 import ts from 'typescript';
-import { canonicalCallerIdentityKey, ClientOperationKind } from '@cratis/arc.core';
+import { canonicalCallerIdentityKey, ClientOperationKind, validateCallerIdentityName } from '@cratis/arc.core';
 import { annotation, roles, stringArgument } from './sourceAnnotations.js';
 import { identifier, isPackageSymbol, isTypeFrom, originalSymbol } from './sourceSymbols.js';
 import { queryResult } from './queryResult.js';
@@ -29,11 +29,12 @@ function callerIdentityPositions(member: ts.MethodDeclaration, explicit: readonl
         const named = item.arguments[0];
         if (!named || !ts.isStringLiteral(named)) return false;
         const line = () => member.getSourceFile().getLineAndCharacterOfPosition(item.getStart()).line + 1;
-        // Registration refuses a name that is not a plain identifier, so generation must not emit a proxy for it.
-        if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(named.text))
-            throw new Error(`${path}:${line()}: caller identity ${named.text} is not a valid parameter name`);
+        const name = validateCallerIdentityName(named.text);
+        if (!name) throw new Error(`${path}:${line()}: caller identity ${named.text} is not a valid parameter name`);
+        if (name.reserved)
+            throw new Error(`${path}:${line()}: caller identity ${named.text} collides with an argument or a request key the host reads`);
         const actual = member.parameters[index]?.name.getText();
-        if (actual === undefined || canonicalCallerIdentityKey(actual) !== canonicalCallerIdentityKey(named.text)) {
+        if (actual === undefined || canonicalCallerIdentityKey(actual) !== name.key) {
             throw new Error(`${path}:${line()}: caller identity ${named.text} is declared at position ${index + 1}, ` +
                 `where the method has ${actual === undefined ? 'no parameter' : `parameter ${actual}`}; declarations are positional`);
         }
@@ -47,10 +48,6 @@ function boundParameters(member: ts.MethodDeclaration, explicit: readonly ts.Exp
     const callerDescriptors = callerIdentityPositions(member, explicit, checker, path);
     for (const [index, parameter] of member.parameters.entries()) {
         const parameterName = parameter.name.getText();
-        if (!identifier.test(parameterName)) throw new Error(`${path}: unsupported generated identifier ${parameterName}`);
-        const binding = explicit.find(item => ts.isCallExpression(item) &&
-            isPackageSymbol(checker, item.expression, 'argument', '@cratis/arc.core') && item.arguments[0] &&
-            ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName);
         // A caller-identity parameter is filled by Arc from the principal: it is never a wire argument or part of the proxy.
         if (callerDescriptors[index]) {
             // The slot receives a string claim: any other declared type would fail open at runtime or lie in the contract.
@@ -60,6 +57,10 @@ function boundParameters(member: ts.MethodDeclaration, explicit: readonly ts.Exp
             }
             continue;
         }
+        if (!identifier.test(parameterName)) throw new Error(`${path}: unsupported generated identifier ${parameterName}`);
+        const binding = explicit.find(item => ts.isCallExpression(item) &&
+            isPackageSymbol(checker, item.expression, 'argument', '@cratis/arc.core') && item.arguments[0] &&
+            ts.isStringLiteral(item.arguments[0]) && item.arguments[0].text === parameterName);
         if (!binding) {
             const serviceBinding = explicit.some(item => {
                 if (!ts.isCallExpression(item) || !isPackageSymbol(checker, item.expression, 'service', '@cratis/arc.core') ||
@@ -122,6 +123,8 @@ export function collectSourceQueries(declaration: ts.ClassDeclaration, checker: 
     targets: Map<string, ts.Symbol>, concepts: Map<string, { name: string; symbol: ts.Symbol }[]>): void {
     for (const member of declaration.members) {
         if (!ts.isMethodDeclaration(member) || !annotation(checker, member, 'query')) continue;
+        // Only ECMAScript private names set the private decorator context flag at runtime.
+        if (ts.isPrivateIdentifier(member.name)) throw new Error(`${path}: @query requires a public static method`);
         const name = member.name.getText();
         if (!identifier.test(name)) throw new Error(`${path}: unsupported generated identifier ${name}`);
         const queryAnnotation = annotation(checker, member, 'query');

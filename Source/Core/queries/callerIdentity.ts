@@ -9,7 +9,7 @@ import { CallerIdentityUnavailable } from './CallerIdentityUnavailable.js';
 const subject = 'sub';
 const preferredUserName = 'preferred_username';
 
-/** Request keys the host itself reads, so a caller-identity parameter may never share their name (compared case-insensitively). */
+/** Request keys the host itself reads, so a caller-identity parameter may never share their canonical key. */
 const reservedNames: readonly string[] = ['page', 'pageSize', 'sortBy', 'sortDirection', 'waitForFirstResult',
     'waitForFirstResultTimeout', 'tenantId', 'rehearsal', 'expectedRehearsal', 'purpose', '_cratisUiCulture', 'ui-culture',
     'culture', 'queryName', 'arguments', 'paging', 'sorting', 'transferMode', 'subscribe', 'connectionId', 'queryId', 'revision'];
@@ -21,6 +21,15 @@ function present(value: unknown): string | undefined {
 
 /** Fold spellings such as `caller_id`, `callerId` and `CALLER-ID` to one key, shared by runtime registration and proxy tooling. */
 export const canonicalKey = (name: string): string => name.toLowerCase().replace(/[_-]/g, '');
+
+const reservedKeys = new Set(reservedNames.map(canonicalKey));
+
+/** Check a caller-identity declaration name. An invalid identifier returns undefined; otherwise the result includes whether its key is reserved. */
+export function validateCallerIdentityName(name: unknown): { key: string; reserved: boolean } | undefined {
+    if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) return undefined;
+    const key = canonicalKey(name);
+    return { key, reserved: reservedKeys.has(key) };
+}
 
 function claimValue(principal: Principal, type: string): string | undefined {
     const values = principal.claimValues;
@@ -72,19 +81,18 @@ export function withoutCallerIdentity(input: unknown, bindings: readonly CallerI
 export function assertCallerIdentity(label: string, bindings: readonly CallerIdentityBinding[] | undefined,
     argumentNames: readonly string[], tenantParameter = 'tenantId'): void {
     const seen = new Set<string>();
-    const taken = new Set([...argumentNames, ...reservedNames, tenantParameter].map(canonicalKey));
+    const taken = new Set([...argumentNames, tenantParameter].map(canonicalKey));
     for (const binding of bindings ?? []) {
         const where = `Invalid caller identity parameter ${label}.${String(binding.name)}`;
         const extra = Object.keys(binding).filter(key => !['kind', 'name', 'part'].includes(key));
         if (extra.length) throw new Error(`${where}: unsupported option ${extra.join(', ')}`);
-        if (typeof binding.name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]*$/.test(binding.name))
-            throw new Error(`${where}: a valid parameter name is required`);
+        const name = validateCallerIdentityName(binding.name);
+        if (!name) throw new Error(`${where}: a valid parameter name is required`);
         if (binding.part !== 'id' && binding.part !== 'userName')
             throw new Error(`${where}: part must be 'id' or 'userName'`);
-        const folded = canonicalKey(binding.name);
-        if (seen.has(folded)) throw new Error(`${where}: duplicate caller identity parameter`);
-        if (taken.has(folded)) throw new Error(`${where}: the name collides with an argument or a request key the host reads`);
-        seen.add(folded);
+        if (seen.has(name.key)) throw new Error(`${where}: duplicate caller identity parameter`);
+        if (name.reserved || taken.has(name.key)) throw new Error(`${where}: the name collides with an argument or a request key the host reads`);
+        seen.add(name.key);
     }
 }
 
