@@ -41,5 +41,7 @@ describe('when analyzing a caller identity whose name registration refuses', () 
     beforeEach(() => {
         try { analyzeSource(resolve(invalid, 'tsconfig.json'), resolve(invalid, 'artifacts'), '', true); } catch (error) { failure = error as Error; }
     });
-    it('should fail generation, naming the identity', () => { (failure?.message ?? '').should.contain('CALLER-ID'); });
+    it('should fail generation with an invalid-name diagnostic', () => {
+        (failure?.message ?? '').should.contain('caller identity CALLER-ID is not a valid parameter name');
+    });
 });
