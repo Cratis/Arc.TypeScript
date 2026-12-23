@@ -10,6 +10,9 @@ import { decodeGeometry, encodeGeometry } from './MongoGeoJSON.js';
 import type { MongoNamingPolicy } from './MongoNamingPolicy.js';
 import type { Document } from 'mongodb';
 
+// TimeOnly.parse also accepts a shorter or missing fraction, so stored text is checked first.
+const storedTimeOnly = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{7}$/;
+
 /** Maps Arc field metadata to BSON without installing process-wide driver conventions. */
 export class MongoDocumentCodec<T extends object> {
     readonly #fields: WireField[];
@@ -112,14 +115,14 @@ export class MongoDocumentCodec<T extends object> {
         for (const field of fieldsFor(actual)) {
             const name = root && field.name === this.#key ? '_id' : this.namingPolicy.propertyName(field.name);
             if (Object.hasOwn(document, name)) Reflect.set(result, field.name,
-                this.decodeValue(field.type, document[name], field.element));
+                this.decodeValue(field.type, document[name], field.element, name === '_id'));
         }
         return result;
     }
-    private decodeValue(type: WireField['type'], value: unknown, element?: WireField['type']): unknown {
+    private decodeValue(type: WireField['type'], value: unknown, element?: WireField['type'], identity = false): unknown {
         if (value == null) return value;
         if (element) return (value as unknown[]).map(item => this.decodeValue(element, item));
-        if (type.prototype instanceof ConceptAs) return Reflect.construct(type, [this.decodeValue(type.valueType!, value)]);
+        if (type.prototype instanceof ConceptAs) return Reflect.construct(type, [this.decodeValue(type.valueType!, value, undefined, identity)]);
         if (type === Guid) {
             if (!(value instanceof Binary) || value.sub_type !== Binary.SUBTYPE_UUID || value.buffer.length !== 16)
                 throw new Error('MongoDB Guid requires standard UUID binary');
@@ -127,7 +130,13 @@ export class MongoDocumentCodec<T extends object> {
             return Guid.parse(`${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`);
         }
         if (type === DateOnly) return DateOnly.parse((value as Date).toISOString().slice(0, 10));
-        if (type === TimeOnly) return TimeOnly.parse((value as Date).toISOString().slice(11, 23));
+        if (type === TimeOnly) {
+            if (typeof value !== 'string') return TimeOnly.parse((value as Date).toISOString().slice(11, 23));
+            // Filters encode a TimeOnly as a date, so a text _id could be read but never found.
+            if (identity) throw new TypeError('MongoDB TimeOnly identity requires a date');
+            if (!storedTimeOnly.test(value)) throw new TypeError('MongoDB TimeOnly text requires the form HH:mm:ss.fffffff');
+            return TimeOnly.parse(value);
+        }
         if (type === TimeSpan) return TimeSpan.parse(value as string);
         if (type === Point || type === LineString || type === Polygon) return decodeGeometry(type as typeof Point | typeof LineString | typeof Polygon, value);
         if (type === Number) {
