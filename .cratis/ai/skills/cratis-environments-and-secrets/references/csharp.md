@@ -69,7 +69,7 @@ in memory only: never log it, put it in an exception message, or write it to a t
 | `GetEntry(key)` | Get the stored `ConfigEntry(Kind, Value)` or `null`. Inspect only `Kind` (`Plain`, `Secure`, `Reference`) or `IsSecret`, not `Value`; plain entries can hold misclassified credentials. |
 | `GetValueAsync(key)` | One value, with secrets decrypted or fetched; `null` when unset. |
 | `GetAllAsync()` | Every key with its value resolved. Unlocks every secret, so prefer `GetValueAsync` for the keys you need. |
-| `SetAsync(key, value, secret)` | Store a value. `secret` alone decides: a `secrets.` key is not made secret automatically as `cratis config set` does. Replacing a vault secret deletes the old vault entry. |
+| `SetAsync(key, value, secret)` | Store a value. `secret` alone decides: a `secrets.` key is not made secret automatically as `cratis config set` does. Replacing a vault secret deletes the old vault entry unless another key in this environment still references it. |
 | `RemoveAsync(key)` | Remove a key, deleting its vault entry for a `ref:`; `false` when it was not set. |
 | `ChangePassphraseAsync()` | Re-encrypt under a new passphrase and salt; returns the count. Passphrase provider only, otherwise it throws. |
 | `ChangeSecretsProviderAsync(providerSpec)` | Move all secrets to another provider and return the moved count; requesting `passphrase` on a passphrase environment rotates its passphrase. |
@@ -89,9 +89,9 @@ before retrying; an exception does not imply rollback.
 | `PassphraseSources.FromEnvironment(newFallsBackToCurrent: false)` | Changing the passphrase or moving to `passphrase`: the new one must be given explicitly. |
 | `PassphraseSources.FromEnvironment(fallback)` | Ask an `IPassphraseSource` of your own (for example a hidden prompt) when the variables are unset. Implement `GetPassphrase()` and `GetNewPassphrase()`. |
 | `PassphraseSources.Fixed(passphrase, newPassphrase)` | Supply passphrases already held in memory. If the new one is omitted, it reuses the current one; supply a distinct one for a rotation. Never embed real values in source. |
-| `Create(..., kdf: ...)` | Optionally configure the cost of PBKDF2-SHA256 via `KdfParameters(Algorithm, Iterations)` with `KdfParameters.Pbkdf2Sha256`; use the library default absent a specific policy. |
+| `Create(..., kdf: ...)` | Ignored: new environments always use `KdfParameters.Default` (PBKDF2-SHA256, 600,000 iterations). |
 | `Create` or `Open` with `keyVault:` | Inject an Azure adapter implementing `IKeyVaultSecrets`: `SetAsync`, `GetAsync` (value or `null`) and `DeleteAsync`. |
-| `Create` or `Open` with `vaultHandler:` | Inject an `HttpMessageHandler` for HashiCorp Vault traffic. |
+| `Create` or `Open` with `vaultHandler:` | Ignored: HashiCorp Vault requests use the provider's own transport with redirects disabled. |
 | `SecretsProviderSpec.Parse(text)` | Validate a provider specification and get its kind, target and normalized text; prefer the ordinary `ProjectEnvironment` API for reads and writes. |
 | `SecretsProviders.Create(...)` | Construct a provider directly from the environment, document, passphrase source and optional vault adapters; an overload accepts the parsed spec. |
 | `ISecretsProvider.StoreAsync(key, value)` | Produce a protected `ConfigEntry` when implementing a tool that manages its own document persistence. |
